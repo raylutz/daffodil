@@ -989,9 +989,9 @@ def _join_records(
 
 
 def _joint_apply(
-        required_klodaf:    'T_klodaf',                 # the tables a key must be in, by name, each with a keyfield.
+        tables_klodaf:      'T_klodaf',                 # the tables, by name, each with a keyfield.
         func:               Callable[..., Any],         # func(key, rows_klokla) gives a dict of output name to rows.
-        optional_klodaf:    'T_klodaf | None' = None,   # tables that add their row where they have the key.
+        required:           T_ls | None = None,         # the names of the tables a key must be in. None for all.
         ) -> 'Tuple[T_klodaf, T_klodaf]':               # outputs, residues
     """
     Combine several tables row by row, by key, with a function, and keep the rows that do not match.
@@ -1001,11 +1001,15 @@ def _joint_apply(
     of their columns. This combines any number, and the function decides what each result row holds,
     such as a flag where two tables disagree.
 
-    The tables are of two kinds:
+    The tables come in one KeyedList, in the order the function gets their rows. `required` names
+    the tables a key must be in:
 
-    - A required table must have the key. A key is combined only if every required table has it.
-    - An optional table adds its row where it has the key, and None where it does not.
-      It never keeps a key from being combined.
+    - None, the default, makes every table required, as in `join_with_residue()`.
+    - A list of names makes those tables required, and the others optional. A key is combined only
+      if every required table has it, in the order of the first table named. An optional table adds
+      its row where it has the key, and None where it does not. It never keeps a key from being combined.
+    - An empty list combines every key of every table, in the order of the first table it is in.
+      Every row reaches the function, which decides what each key gives, and there are no residues.
 
     Each table is matched by its own keyfield. The keys come in the order of the first required
     table. A key that repeats in a table finds its last row, as a lookup by key does.
@@ -1036,15 +1040,15 @@ def _joint_apply(
     [`SqlDaf.joint_apply()`][daffodil.sqldaf_apply._joint_apply], with SqlDaf results.
 
     Args:
-        required_klodaf: The tables a key must be in, by name.
+        tables_klodaf: The tables, by name, in the order the function gets their rows.
         func: Called as `func(key, rows_klokla)` for each combined key. Returns a dict of output name to rows.
-        optional_klodaf: Tables that add their row where they have the key, by name.
+        required: The names of the tables a key must be in. None makes every table required. An empty list combines every key.
 
     Returns:
         The outputs, by name, in the order first written, and the residues, by the name of each required table.
 
     Raises:
-        ValueError: No required table is given, or a table has no keyfield.
+        ValueError: No table is given, a table has no keyfield, or a name in `required` is not a table.
         TypeError: The function returns something other than a dict or None, or a row that is not a dict.
 
     Examples:
@@ -1106,7 +1110,7 @@ def _joint_apply(
         >>> def show(key, rows_klokla):
         ...     print(key, {name: None if row is None else row.to_dict() for name, row in rows_klokla.items()})
         >>> outputs_klodaf, residues_klodaf = Daf.joint_apply(
-        ...     KeyedList({'people': people, 'visits': visits}), show, optional_klodaf=KeyedList({'notes': notes}))
+        ...     KeyedList({'people': people, 'visits': visits, 'notes': notes}), show, required=['people', 'visits'])
         p1 {'people': {'id': 'p1', 'name': 'Ana Lopez', 'city': 'Denver'}, 'visits': {'id': 'p1', 'city': 'Denver', 'visits': 4}, 'notes': None}
         p2 {'people': {'id': 'p2', 'name': 'Ben Okafor', 'city': 'Austin'}, 'visits': {'id': 'p2', 'city': 'Dallas', 'visits': 7}, 'notes': {'id': 'p2', 'note': 'moved'}}
 
@@ -1135,7 +1139,7 @@ def _joint_apply(
         ...     note = rows_klokla['notes']
         ...     return {'joined': {'id': key, 'note': note['note'] if note is not None else ''}}
         >>> outputs_klodaf, residues_klodaf = Daf.joint_apply(
-        ...     KeyedList({'people': people, 'visits': visits}), with_note, optional_klodaf=KeyedList({'notes': notes}))
+        ...     KeyedList({'people': people, 'visits': visits, 'notes': notes}), with_note, required=['people', 'visits'])
         >>> outputs_klodaf['joined']
         <BLANKLINE>
         | id | note  |
@@ -1167,35 +1171,61 @@ def _joint_apply(
         <BLANKLINE>
         %% daf rows=2; cols=2; keyfield=''; name=''
         <BLANKLINE>
+
+        With `required=[]`, every key of every table reaches the function, and there are no residues:
+
+        >>> def where(key, rows_klokla):
+        ...     return {'keys': {'id': key, 'in': ', '.join(name for name, row in rows_klokla.items() if row is not None)}}
+        >>> outputs_klodaf, residues_klodaf = Daf.joint_apply(
+        ...     KeyedList({'people': people, 'visits': visits, 'notes': notes}), where, required=[])
+        >>> outputs_klodaf['keys']
+        <BLANKLINE>
+        | id |          in           |
+        | -: | --------------------: |
+        | p1 |        people, visits |
+        | p2 | people, visits, notes |
+        | p3 |                people |
+        | p9 |                visits |
+        <BLANKLINE>
+        %% daf rows=4; cols=2; keyfield=''; name=''
+        <BLANKLINE>
+        >>> len(residues_klodaf)
+        0
     """
-    tables_klodaf: 'T_klodaf' = _joint_tables(required_klodaf, optional_klodaf)
+    _joint_tables(tables_klodaf)
+    required_ls: List[str] = _required_names(tables_klodaf, required)
     table: Any
     for table in tables_klodaf.values():
         if type(table).joint_apply is not Daf.joint_apply:              # a SqlDaf runs the whole call.
-            return type(table).joint_apply(required_klodaf, func, optional_klodaf)
+            return type(table).joint_apply(tables_klodaf, func, required)
 
-    # ---- The key index and the columns of each table
+    # ---- The key index of each table
     kd_dodi: Dict[str, Dict[Any, int]] = {}
-    cols_dols: Dict[str, List[Any]] = {}
     name: str
     daf: 'Daf'
     for name, daf in tables_klodaf.items():
         daf._rebuild_kd_if_invalidated()
         kd_dodi[name] = daf._kd
-        cols_dols[name] = list(daf.hd)
-    required_ls: List[str] = list(required_klodaf.keys())
-    first_name: str = required_ls[0]
-    others_ls: List[str] = required_ls[1:]
 
-    # ---- The combined keys, in the first required table's order, and the function for each
-    rows_by_output: Dict[str, List[Any]] = {}
+    # ---- The combined keys: those every required table has, in the first one's order,
+    # or with none required, every key, in the order of the first table it is in.
     combined_keys_ls: List[Any] = []
-    rows_maker: _RowsKlokla = _RowsKlokla({name: daf.hd for name, daf in tables_klodaf.items()})
     key: Any
-    for key in kd_dodi[first_name]:
-        if not all(key in kd_dodi[other] for other in others_ls):
-            continue
-        combined_keys_ls.append(key)
+    if required_ls:
+        others_ls: List[str] = required_ls[1:]
+        combined_keys_ls = [key for key in kd_dodi[required_ls[0]] if all(key in kd_dodi[other] for other in others_ls)]
+    else:
+        seen_set: set = set()
+        for name in tables_klodaf.keys():
+            for key in kd_dodi[name]:
+                if key not in seen_set:
+                    seen_set.add(key)
+                    combined_keys_ls.append(key)
+
+    # ---- The function for each combined key
+    rows_by_output: Dict[str, List[Any]] = {}
+    rows_maker: _RowsKlokla = _RowsKlokla({name: daf.hd for name, daf in tables_klodaf.items()})
+    for key in combined_keys_ls:
         rows_la: List[Any] = []
         for name, daf in tables_klodaf.items():
             irow: int | None = kd_dodi[name].get(key)
@@ -1204,26 +1234,30 @@ def _joint_apply(
 
     # ---- The outputs, and a residue for each required table
     outputs_klodaf: 'T_klodaf' = KeyedList({out_name: Daf.from_lod(rows_ls) for out_name, rows_ls in rows_by_output.items()})
-    residues_klodaf: 'T_klodaf' = KeyedList({name: required_klodaf[name].select_records(combined_keys_ls, inverse=True, silent_error=True)
+    residues_klodaf: 'T_klodaf' = KeyedList({name: tables_klodaf[name].select_records(combined_keys_ls, inverse=True, silent_error=True)
                                              for name in required_ls})
     return outputs_klodaf, residues_klodaf
 
 
-def _joint_tables(required_klodaf: Any, optional_klodaf: Any) -> Any:
-    """
-    The required and optional tables of `joint_apply()` together, by name, after the checks.
-
-    There must be a required table, and each table needs a keyfield.
-    """
-    if not required_klodaf:
-        raise ValueError("joint_apply(): give at least one required table.")
-    tables_da: Dict[str, Any] = dict(required_klodaf.items())
-    tables_da.update(dict((optional_klodaf or {}).items()))
+def _joint_tables(tables_klodaf: Any) -> None:
+    """ Check the tables of `joint_apply()`: there must be one, and each needs a keyfield. """
+    if not tables_klodaf:
+        raise ValueError("joint_apply(): give at least one table.")
     name: str
-    for name, table in tables_da.items():
+    table: Any
+    for name, table in tables_klodaf.items():
         if not table.keyfield:
             raise ValueError(f"joint_apply(): the table {name!r} has no keyfield. Each table is matched by its keyfield.")
-    return KeyedList(tables_da)
+
+
+def _required_names(tables_klodaf: Any, required: 'T_ls | None') -> List[str]:
+    """ The names of the required tables of `joint_apply()`. None means every table. Each must be a table. """
+    if required is None:
+        return list(tables_klodaf.keys())
+    unknown_ls: List[str] = [name for name in required if name not in tables_klodaf]
+    if unknown_ls:
+        raise ValueError(f"joint_apply(): required names {unknown_ls} are not tables. The tables are {list(tables_klodaf.keys())}.")
+    return list(required)
 
 
 class _RowsKlokla:

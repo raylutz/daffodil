@@ -3742,12 +3742,12 @@ def test_joint_apply_sqldaf_matches_daf_with_tables_in_another_file_and_a_daf(tm
     notes = Daf(cols=['id', 'note'], keyfield='id', lol=[['p2', 'moved']])
     func = lambda key, rows: {'full': {'id': key, 'differs': int(rows['people']['city'] != rows['visits']['city']),
                                        'note': rows['notes']['note'] if rows['notes'] is not None else ''}}
-    daf_out, daf_res = Daf.joint_apply(KeyedList({'people': people, 'visits': visits}), func, KeyedList({'notes': notes}))
+    daf_out, daf_res = Daf.joint_apply(KeyedList({'people': people, 'visits': visits, 'notes': notes}), func, ['people', 'visits'])
     people_sdaf: SqlDaf = SqlDaf.from_daf(people, name='people')
     other_path: str = str(tmp_path / 'other.db')
     SqlDaf.from_daf(visits, name='visits').copy(name='visits_o').save(db_path=other_path)
     visits_sdaf: SqlDaf = SqlDaf('visits_o', db_path=other_path)
-    sql_out, sql_res = SqlDaf.joint_apply(KeyedList({'people': people_sdaf, 'visits': visits_sdaf}), func, KeyedList({'notes': notes}))
+    sql_out, sql_res = SqlDaf.joint_apply(KeyedList({'people': people_sdaf, 'visits': visits_sdaf, 'notes': notes}), func, ['people', 'visits'])
     assert sql_out['full'].to_daf().lol == daf_out['full'].lol == [['p1', 0, ''], ['p2', 1, 'moved']]
     assert [sql_res[n].to_daf().lol for n in sql_res.keys()] == [daf_res[n].lol for n in daf_res.keys()]
     temp_names = [row[0] for row in people_sdaf.conn.execute("SELECT name FROM sqlite_temp_master WHERE type = 'table'")]
@@ -3763,3 +3763,22 @@ def test_joint_apply_sqldaf_output_adds_a_column_first_seen_in_a_later_batch():
     assert out_daf.columns() == ['id', 'late'] and len(out_daf) == 10005
     assert out_daf.lol[0] == ['k00000', ''] and out_daf.lol[-1] == ['k10004', 1]
     assert len(residues['big']) == 0
+
+
+def test_joint_apply_sqldaf_required_lists_match_daf():
+    """ With every table required, and with none, a SqlDaf gives what a Daf gives, key order included. """
+    from daffodil.keyedlist import KeyedList
+    people = Daf(cols=['id', 'city'], keyfield='id', lol=[['p1', 'Denver'], ['p2', 'Austin'], ['p3', 'Boston']])
+    visits = Daf(cols=['id', 'city'], keyfield='id', lol=[['p2', 'Dallas'], ['p1', 'Denver'], ['p9', 'Reno']])
+    notes = Daf(cols=['id', 'note'], keyfield='id', lol=[['p2', 'moved'], ['p7', 'new']])
+    func = lambda key, rows: {'o': {'id': key, 'in': ','.join(n for n, row in rows.items() if row is not None)}}
+    sql_tables = KeyedList({'people': SqlDaf.from_daf(people, name='people'), 'visits': SqlDaf.from_daf(visits, name='visits'),
+                            'notes': SqlDaf.from_daf(notes, name='notes')})
+    daf_tables = KeyedList({'people': people, 'visits': visits, 'notes': notes})
+    for required in (None, [], ['visits', 'people']):
+        daf_out, daf_res = Daf.joint_apply(daf_tables, func, required)
+        sql_out, sql_res = SqlDaf.joint_apply(sql_tables, func, required)
+        assert sql_out['o'].to_daf().lol == daf_out['o'].lol, required
+        assert [sql_res[n].to_daf().lol for n in sql_res.keys()] == [daf_res[n].lol for n in daf_res.keys()], required
+    assert daf_out['o'].lol == [['p2', 'people,visits,notes'], ['p1', 'people,visits']]
+

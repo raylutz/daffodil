@@ -1808,9 +1808,9 @@ def _join_with_residue(
 
 
 def _joint_apply(
-        required_klodaf:    Any,                        # the tables a key must be in, by name, each with a keyfield.
+        tables_klodaf:      Any,                        # the tables, by name, each with a keyfield.
         func:               Callable[..., Any],         # func(key, rows_klokla) gives a dict of output name to rows.
-        optional_klodaf:    Any = None,                 # tables that add their row where they have the key.
+        required:           T_ls | None = None,         # the names of the tables a key must be in. None for all.
         ) -> Tuple[Any, Any]:                           # outputs, residues
     """
     Combine several tables row by row, by key, with a function, as [`Daf.joint_apply()`][daffodil.daf_join._joint_apply] does.
@@ -1831,15 +1831,15 @@ def _joint_apply(
     table would give the function that key once for each of its rows.
 
     Args:
-        required_klodaf: The tables a key must be in, by name.
+        tables_klodaf: The tables, by name, in the order the function gets their rows.
         func: Called as `func(key, rows_klokla)` for each combined key. Returns a dict of output name to rows.
-        optional_klodaf: Tables that add their row where they have the key, by name.
+        required: The names of the tables a key must be in. None makes every table required. An empty list combines every key.
 
     Returns:
         The outputs, by name, in the order first written, and the residues, by the name of each required table.
 
     Raises:
-        ValueError: No required table is given, or a table has no keyfield.
+        ValueError: No table is given, a table has no keyfield, or a name in `required` is not a table.
         TypeError: The function returns something other than a dict or None, or a row that is not a dict.
 
     Examples:
@@ -1880,8 +1880,8 @@ def _joint_apply(
         ...     city_differs = int(rows_klokla['people']['city'] != rows_klokla['visits']['city'])
         ...     return {'joined': {'id': key, 'city_differs': city_differs, 'note': note['note'] if note is not None else ''}}
         >>> outputs_klodaf, residues_klodaf = SqlDaf.joint_apply(
-        ...     KeyedList({'people': people_sdaf, 'visits': visits_sdaf}), combine,
-        ...     optional_klodaf=KeyedList({'notes': notes_sdaf}))
+        ...     KeyedList({'people': people_sdaf, 'visits': visits_sdaf, 'notes': notes_sdaf}), combine,
+        ...     required=['people', 'visits'])
         >>> outputs_klodaf['joined']
         <BLANKLINE>
         | id | city_differs | note  |
@@ -1911,9 +1911,9 @@ def _joint_apply(
         %% sdaf rows=1; cols=3; keyfield='id'; name='daf_tmp_visits_v3'
         <BLANKLINE>
     """
-    tables_klodaf: Any = daf_join._joint_tables(required_klodaf, optional_klodaf)
+    daf_join._joint_tables(tables_klodaf)
+    required_ls: T_ls = daf_join._required_names(tables_klodaf, required)
     base_sdaf: SqlDaf = next(table for table in tables_klodaf.values() if isinstance(table, SqlDaf))
-    required_ls: T_ls = list(required_klodaf.keys())
 
     # ---- Each table, readable on the base connection. Copies made here are dropped at the end.
     readable_da: Dict[str, SqlDaf] = {}
@@ -1931,47 +1931,73 @@ def _joint_apply(
         readable_sdaf._resolve()
         readable_da[name] = readable_sdaf
 
-    # ---- One query: the required tables joined, the optional ones left joined, in the first table's order
+    # ---- The columns read: the key, then each table's columns in the order of tables_klodaf.
+    # An optional table first gives its order column, which is SQL NULL where it lacks the key.
     names_ls: T_ls = list(tables_klodaf.keys())
-    select_ls: T_ls = [f'T0.{quote_name(readable_da[names_ls[0]].keyfield)}']
-    from_ls: T_ls = []
-    params: Tuple[Any, ...] = ()
-    spans_lot: List[Tuple[str, T_ls, int, bool]] = []         # each table's name, columns, first position, and if optional.
-    itable: int
-    for itable, name in enumerate(names_ls):
-        sdaf: SqlDaf = readable_da[name]
-        rows_sql, rows_params = sdaf._rows_sql()
-        alias: str = f'T{itable}'
-        cols_ls: T_ls = list(sdaf.hd)
-        is_optional: bool = name not in required_klodaf
+    alias_ds: Dict[str, str] = {name: f'T{itable}' for itable, name in enumerate(names_ls)}
+    rows_sql_da: Dict[str, Tuple[str, Tuple[Any, ...]]] = {name: readable_da[name]._rows_sql() for name in names_ls}
+    select_ls: T_ls = ['']                                          # the key expression, set below.
+    spans_lot: List[Tuple[str, T_ls, int, bool]] = []                # each table's name, columns, first position, and if optional.
+    for name in names_ls:
+        cols_ls: T_ls = list(readable_da[name].hd)
+        is_optional: bool = name not in required_ls
         spans_lot.append((name, cols_ls, len(select_ls), is_optional))
         if is_optional:
-            select_ls.append(f'{alias}.{ORD_COL}')                # SQL NULL here means the table lacks the key.
-        select_ls.extend(f'{alias}.{quote_name(col)}' for col in cols_ls)
-        if itable == 0:
-            from_ls.append(f'({rows_sql}) AS {alias}')
-        else:
-            join_kind: str = 'LEFT JOIN' if is_optional else 'JOIN'
-            from_ls.append(f'{join_kind} ({rows_sql}) AS {alias} '
-                           f'ON {alias}.{quote_name(sdaf.keyfield)} = T0.{quote_name(readable_da[names_ls[0]].keyfield)}')
-        params = params + rows_params
-    query_sql: str = f'SELECT {", ".join(select_ls)} FROM {" ".join(from_ls)} ORDER BY T0.{ORD_COL}'
+            select_ls.append(f'{alias_ds[name]}.{ORD_COL}')
+        select_ls.extend(f'{alias_ds[name]}.{quote_name(col)}' for col in cols_ls)
+
+    def table_sql(name: str) -> str:
+        return f'({rows_sql_da[name][0]}) AS {alias_ds[name]}'
+
+    def key_sql(name: str) -> str:
+        return f'{alias_ds[name]}.{quote_name(readable_da[name].keyfield)}'
+
+    # ---- The query. With required tables: the first required table, the other required ones joined,
+    # and the optional ones left joined, by key, in the first required table's order. With none: the
+    # union of every key, in the order of the first table it is in, and every table left joined to it.
+    from_ls: T_ls = []
+    params: Tuple[Any, ...] = ()
+    order_sql: str
+    if required_ls:
+        base_name: str = required_ls[0]
+        select_ls[0] = key_sql(base_name)
+        from_ls.append(table_sql(base_name))
+        params = params + rows_sql_da[base_name][1]
+        for name in required_ls[1:] + [name for name in names_ls if name not in required_ls]:
+            join_kind: str = 'JOIN' if name in required_ls else 'LEFT JOIN'
+            from_ls.append(f'{join_kind} {table_sql(name)} ON {key_sql(name)} = {key_sql(base_name)}')
+            params = params + rows_sql_da[name][1]
+        order_sql = f'{alias_ds[base_name]}.{ORD_COL}'
+    else:
+        union_ls: T_ls = [f'SELECT {key_sql(name)} AS daf_k, {itable} * 1000000000000 + {alias_ds[name]}.{ORD_COL} AS daf_r '
+                          f'FROM {table_sql(name)}' for itable, name in enumerate(names_ls)]
+        from_ls.append(f'(SELECT daf_k, MIN(daf_r) AS daf_r FROM ({" UNION ALL ".join(union_ls)}) GROUP BY daf_k) AS K')
+        for name in names_ls:
+            params = params + rows_sql_da[name][1]
+        for name in names_ls:
+            from_ls.append(f'LEFT JOIN {table_sql(name)} ON {key_sql(name)} = K.daf_k')
+            params = params + rows_sql_da[name][1]
+        select_ls[0] = 'K.daf_k'
+        order_sql = 'K.daf_r'
+    query_sql: str = f'SELECT {", ".join(select_ls)} FROM {" ".join(from_ls)} ORDER BY {order_sql}'
 
     # ---- Step 1: the combined keys, set-based, into a TEMP table. Each residue is the rows of its
     # table whose key is not there, a selection made in SQL, as find_variants makes its residues.
-    first_key: str = readable_da[names_ls[0]].keyfield
-    required_from_ls: T_ls = [part for part, (name, _cols, _start, is_optional) in zip(from_ls, spans_lot) if not is_optional]
-    required_params: Tuple[Any, ...] = ()
-    for name in names_ls:
-        if name in required_klodaf:
-            required_params = required_params + readable_da[name]._rows_sql()[1]
-    keys_name: str = base_sdaf._next_temp_name('joint_keys')
-    base_sdaf._execute(_create_table_sql(base_sdaf.conn, keys_name, [first_key], 'temp'))
-    base_sdaf._execute(f'INSERT INTO {quote_name(keys_name)} ({quote_name(first_key)}) '
-                       f'SELECT T0.{quote_name(first_key)} FROM {" ".join(required_from_ls)}', required_params)
-    keys_sdaf: SqlDaf = base_sdaf._new_on_conn(keys_name, first_key, None, is_temp=True)
-    residues_klodaf: Any = KeyedList({name: required_klodaf[name].select_records(keys_sdaf, inverse=True, silent_error=True)
-                                      for name in required_ls})
+    residues_klodaf: Any = KeyedList()
+    if required_ls:
+        first_key: str = readable_da[required_ls[0]].keyfield
+        keys_from_ls: T_ls = [table_sql(required_ls[0])]
+        keys_params: Tuple[Any, ...] = rows_sql_da[required_ls[0]][1]
+        for name in required_ls[1:]:
+            keys_from_ls.append(f'JOIN {table_sql(name)} ON {key_sql(name)} = {key_sql(required_ls[0])}')
+            keys_params = keys_params + rows_sql_da[name][1]
+        keys_name: str = base_sdaf._next_temp_name('joint_keys')
+        base_sdaf._execute(_create_table_sql(base_sdaf.conn, keys_name, [first_key], 'temp'))
+        base_sdaf._execute(f'INSERT INTO {quote_name(keys_name)} ({quote_name(first_key)}) '
+                           f'SELECT {key_sql(required_ls[0])} FROM {" ".join(keys_from_ls)}', keys_params)
+        keys_sdaf: SqlDaf = base_sdaf._new_on_conn(keys_name, first_key, None, is_temp=True)
+        residues_klodaf = KeyedList({name: tables_klodaf[name].select_records(keys_sdaf, inverse=True, silent_error=True)
+                                     for name in required_ls})
 
     # ---- The function for each combined key, and the outputs written a batch at a time
     writers_da: Dict[str, _JointOutput] = {}

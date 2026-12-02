@@ -714,7 +714,7 @@ def _joint_tables_klodaf():
         ['p4', 'Reno', 1], ['p2', 'Dallas', 7], ['p1', 'Denver', 4], ['p9', 'Reno', 2]])
     pay = Daf(cols=['id', 'salary'], keyfield='id', lol=[['p1', 52000], ['p2', 64000], ['p8', 41000]])
     notes = Daf(cols=['id', 'note'], keyfield='id', lol=[['p2', 'moved'], ['p7', 'new']])
-    return KeyedList({'people': people, 'visits': visits, 'pay': pay}), KeyedList({'notes': notes})
+    return KeyedList({'people': people, 'visits': visits, 'pay': pay, 'notes': notes}), ['people', 'visits', 'pay']
 
 
 def _flag(key, rows_klokla):
@@ -724,25 +724,25 @@ def _flag(key, rows_klokla):
 
 
 def test_joint_apply_combines_keys_every_required_table_has_in_the_first_tables_order():
-    required, optional = _joint_tables_klodaf()
-    outputs, residues = Daf.joint_apply(required, _flag, optional)
+    tables, required = _joint_tables_klodaf()
+    outputs, residues = Daf.joint_apply(tables, _flag, required)
     assert outputs['full'].lol == [['p1', 0, ''], ['p2', 1, 'moved']]
     assert {name: residues[name].keys() for name in residues.keys()} == \
         {'people': ['p3', 'p4'], 'visits': ['p4', 'p9'], 'pay': ['p8']}
 
 
 def test_joint_apply_optional_table_never_drops_a_key_and_has_no_residue():
-    required, optional = _joint_tables_klodaf()
+    tables, required = _joint_tables_klodaf()
     seen = []
-    outputs, residues = Daf.joint_apply(required, lambda key, rows: seen.append((key, rows['notes'] and rows['notes'].to_dict())), optional)
+    outputs, residues = Daf.joint_apply(tables, lambda key, rows: seen.append((key, rows['notes'] and rows['notes'].to_dict())), required)
     assert seen == [('p1', None), ('p2', {'id': 'p2', 'note': 'moved'})]
     assert len(outputs) == 0 and list(residues.keys()) == ['people', 'visits', 'pay']
 
 
 def test_joint_apply_two_required_tables_match_join_with_residue():
     from daffodil.keyedlist import KeyedList
-    required, _ = _joint_tables_klodaf()
-    people, visits = required['people'], required['visits']
+    tables, required = _joint_tables_klodaf()
+    people, visits = tables['people'], tables['visits']
     outputs, residues = Daf.joint_apply(KeyedList({'people': people, 'visits': visits}),
                                         lambda key, rows: {'j': rows['people'].to_dict() | {'visits': rows['visits']['visits']}})
     _joined, left_res, right_res = people.join_with_residue(visits, shared_fields=['city'])
@@ -752,8 +752,8 @@ def test_joint_apply_two_required_tables_match_join_with_residue():
 
 def test_joint_apply_outputs_take_the_union_of_the_names_their_rows_use():
     from daffodil.keyedlist import KeyedList
-    required, _ = _joint_tables_klodaf()
-    outputs, _res = Daf.joint_apply(KeyedList({'people': required['people']}),
+    tables, required = _joint_tables_klodaf()
+    outputs, _res = Daf.joint_apply(KeyedList({'people': tables['people']}),
                                     lambda key, rows: {'o': {'id': key, 'x': 1} if key == 'p1' else [{'id': key, 'y': 2}, None][:1]})
     assert outputs['o'].columns() == ['id', 'x', 'y']
     assert outputs['o'].lol[:2] == [['p1', 1, ''], ['p2', '', 2]]
@@ -761,22 +761,22 @@ def test_joint_apply_outputs_take_the_union_of_the_names_their_rows_use():
 
 def test_joint_apply_errors():
     from daffodil.keyedlist import KeyedList
-    required, _ = _joint_tables_klodaf()
-    with pytest.raises(ValueError, match='required'):
+    tables, required = _joint_tables_klodaf()
+    with pytest.raises(ValueError, match='at least one table'):
         Daf.joint_apply(KeyedList({}), _flag)
     with pytest.raises(ValueError, match='keyfield'):
         Daf.joint_apply(KeyedList({'a': Daf(cols=['id'], lol=[['p1']])}), _flag)
     with pytest.raises(TypeError, match='must return'):
-        Daf.joint_apply(required, lambda key, rows: ['bad'])
+        Daf.joint_apply(tables, lambda key, rows: ['bad'], required)
     with pytest.raises(TypeError, match='not a dict'):
-        Daf.joint_apply(required, lambda key, rows: {'o': 'bad'})
+        Daf.joint_apply(tables, lambda key, rows: {'o': 'bad'}, required)
 
 
 def test_joint_apply_rows_klokla_keeps_each_tables_own_columns_and_shares_its_rows():
     """ Each table's row keeps its own columns and is the table's own row list. None marks a missing optional row. """
-    required, optional = _joint_tables_klodaf()
+    tables, required = _joint_tables_klodaf()
     got = {}
-    Daf.joint_apply(required, lambda key, rows: got.update({key: {name: row and row.to_dict() for name, row in rows.items()}}), optional)
+    Daf.joint_apply(tables, lambda key, rows: got.update({key: {name: row and row.to_dict() for name, row in rows.items()}}), required)
     assert got['p2'] == {'people': {'id': 'p2', 'name': 'Ben', 'city': 'Austin'}, 'visits': {'id': 'p2', 'city': 'Dallas', 'visits': 7},
                          'pay': {'id': 'p2', 'salary': 64000}, 'notes': {'id': 'p2', 'note': 'moved'}}
     assert got['p1']['notes'] is None
@@ -784,13 +784,39 @@ def test_joint_apply_rows_klokla_keeps_each_tables_own_columns_and_shares_its_ro
 
 def test_joint_apply_rows_klokla_is_refilled_for_each_key_and_writes_reach_a_daf():
     """ The same KeyedLists come for every key. On a Daf, assigning to a row changes the table. """
-    required, optional = _joint_tables_klodaf()
+    tables, required = _joint_tables_klodaf()
     kept = []
 
     def touch(key, rows):
         kept.append(rows)
         rows['pay']['salary'] = rows['pay']['salary'] + 1
 
-    Daf.joint_apply(required, touch, optional)
+    Daf.joint_apply(tables, touch, required)
     assert kept[0] is kept[1]
-    assert required['pay'].col('salary') == [52001, 64001, 41000]
+    assert tables['pay'].col('salary') == [52001, 64001, 41000]
+
+
+def test_joint_apply_required_none_makes_every_table_required():
+    """ With no required list, every table is required, so notes, which lacks most keys, keeps them out. """
+    tables, _required = _joint_tables_klodaf()
+    seen = []
+    outputs, residues = Daf.joint_apply(tables, lambda key, rows: seen.append(key))
+    assert seen == ['p2'] and list(residues.keys()) == ['people', 'visits', 'pay', 'notes']
+    assert residues['notes'].keys() == ['p7']
+
+
+def test_joint_apply_required_empty_gives_every_key_and_no_residues():
+    """ With an empty required list, every key reaches the function, in the order of the first table it is in. """
+    tables, _required = _joint_tables_klodaf()
+    seen = []
+    outputs, residues = Daf.joint_apply(tables, lambda key, rows: seen.append((key, [n for n, row in rows.items() if row is not None])), [])
+    assert seen == [('p1', ['people', 'visits', 'pay']), ('p2', ['people', 'visits', 'pay', 'notes']), ('p3', ['people']),
+                    ('p4', ['people', 'visits']), ('p9', ['visits']), ('p8', ['pay']), ('p7', ['notes'])]
+    assert len(residues) == 0
+
+
+def test_joint_apply_required_name_not_a_table_raises():
+    tables, _required = _joint_tables_klodaf()
+    with pytest.raises(ValueError, match='not tables'):
+        Daf.joint_apply(tables, _flag, ['people', 'payroll'])
+

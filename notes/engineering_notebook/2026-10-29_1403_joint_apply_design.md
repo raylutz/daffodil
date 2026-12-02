@@ -176,3 +176,18 @@ set_values(), a reference, with no copy. The outer KeyedList is made once too. T
 - No column name is reserved. A shared column is compared by reading it from each row.
 - Timing, three tables of 200,000 rows: Daf 1.41 s, SqlDaf 2.59 s. About 13 us a key, about 21 s at 1,600,000.
 - `_RowsKlokla` in daf_join.py builds it, for Daf and SqlDaf alike.
+
+## One table list and a required list, 2026-12-02, Q355 a
+
+Ray agreed: the call matches rows_klokla.
+
+    outputs_klodaf, residues_klodaf = Daf.joint_apply(tables_klodaf, func, required=None)
+
+- One KeyedList of tables, in the order the function gets their rows. rows_klokla has the same names.
+- required=None makes every table required. A list makes those required and the others optional.
+  The keys come in the order of the first name in the list.
+- required=[] is the general form: every key of every table, in the order of the first table it is in,
+  with no residues. On a SqlDaf the keys are a UNION ALL of each table's keys, grouped, ordered by
+  table index times 10**12 plus the row's order, then every table is left joined to them.
+- A name in required that is not a table raises ValueError.
+- Q349 is superseded by Q355. Q354, unmatched rows of an optional table, is still open.
