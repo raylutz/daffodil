@@ -322,8 +322,9 @@ def test_from_csv_local_file_not_found_raises_runtimeerror():
 
 
 def test_from_csv_http_source(monkeypatch):
+    import io
     mock_response = MagicMock()
-    mock_response.iter_lines.return_value = [b'a,b', b'1,2', b'3,4']
+    mock_response.raw = io.BytesIO(b'a,b\r\n1,2\r\n3,4\r\n')         # the body, read as a stream.
     mock_response.raise_for_status.return_value = None
 
     with patch('requests.get', return_value=mock_response) as mock_get:
@@ -689,3 +690,80 @@ def test_from_directory_not_recursive_without_include_dirs_skips_folders(tmp_pat
 def test_from_directory_file_pat_applies_to_folder_names(tmp_path):
     result = Daf.from_directory(_make_tree(tmp_path), include_dirs=True, file_pat=r'^v1')
     assert result.col('basename') == ['v1.2']
+
+
+# ---- gzip CSV: to_csv_gz(), to_csv_file('x.gz'), and the readers finding gzip by its first two bytes
+
+def _gz_people():
+    return Daf(cols=['id', 'name', 'age'], lol=[['p1', 'Ana Lopez', 34], ['p2', 'Okafor, Ben', 52]])
+
+
+def test_to_csv_gz_is_the_csv_text_gzipped_and_the_same_each_time():
+    import gzip
+    daf = _gz_people()
+    gz_bytes = daf.to_csv_gz()
+    assert gz_bytes[:2] == b'\x1f\x8b'
+    assert gzip.decompress(gz_bytes).decode('utf-8') == daf.to_csv_buff()
+    assert daf.to_csv_gz() == gz_bytes
+    assert gzip.decompress(daf.to_csv_gz(line_terminator='\n', include_header=False)) == b'p1,Ana Lopez,34\np2,"Okafor, Ben",52\n'
+
+
+def test_from_csv_buff_reads_gzip_bytes_as_plain_bytes_and_text():
+    daf = _gz_people()
+    plain_lol = Daf.from_csv_buff(daf.to_csv_buff()).lol
+    assert Daf.from_csv_buff(daf.to_csv_gz()).lol == plain_lol == [['p1', 'Ana Lopez', '34'], ['p2', 'Okafor, Ben', '52']]
+    assert Daf.from_csv_buff(daf.to_csv_buff().encode('utf-8')).lol == plain_lol
+
+
+def test_to_csv_file_gz_and_from_csv_by_content_not_name(tmp_path):
+    """ A .gz name gets gzip. from_csv() finds gzip by its bytes, so gzip under a .csv name reads too. """
+    import shutil
+    daf = _gz_people()
+    gz_path = str(tmp_path / 'people.csv.gz')
+    assert daf.to_csv_file(gz_path) == gz_path
+    assert open(gz_path, 'rb').read(2) == b'\x1f\x8b'
+    same_name = str(tmp_path / 'people.csv')
+    shutil.copy(gz_path, same_name)
+    plain_path = str(tmp_path / 'plain.csv')
+    daf.to_csv_file(plain_path)
+    assert Daf.from_csv(gz_path).lol == Daf.from_csv(same_name).lol == Daf.from_csv(plain_path).lol
+
+
+def test_from_csv_s3_reads_gzip_and_plain_bodies(monkeypatch):
+    """ An S3 body has only read(). Gzip is found by its first bytes, and blank lines are left out, as before. """
+    import io
+    import sys
+    import types
+    daf = _gz_people()
+    bodies = {'plain.csv': daf.to_csv_buff().replace('\r\n', '\r\n\r\n', 1).encode('utf-8'), 'packed.csv': daf.to_csv_gz()}
+
+    class Body:
+        def __init__(self, data):
+            self._f = io.BytesIO(data)
+
+        def read(self, n=-1):
+            return self._f.read(n)
+
+    fake_boto3 = types.SimpleNamespace(client=lambda name: types.SimpleNamespace(
+        get_object=lambda Bucket, Key: {'Body': Body(bodies[Key])}))
+    monkeypatch.setitem(sys.modules, 'boto3', fake_boto3)
+    expected = [['p1', 'Ana Lopez', '34'], ['p2', 'Okafor, Ben', '52']]
+    assert Daf.from_csv('s3://bucket/plain.csv').lol == expected
+    assert Daf.from_csv('s3://bucket/packed.csv').lol == expected
+
+
+def test_from_csv_http_reads_gzip(monkeypatch):
+    import io
+    import sys
+    import types
+    gz_bytes = _gz_people().to_csv_gz()
+
+    class Raw(io.BytesIO):
+        decode_content = False
+
+    def get(url, stream=True):
+        return types.SimpleNamespace(raw=Raw(gz_bytes), raise_for_status=lambda: None)
+
+    fake_requests = types.SimpleNamespace(get=get, RequestException=Exception)
+    monkeypatch.setitem(sys.modules, 'requests', fake_requests)
+    assert Daf.from_csv('https://example.com/people.csv').lol == [['p1', 'Ana Lopez', '34'], ['p2', 'Okafor, Ben', '52']]

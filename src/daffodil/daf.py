@@ -2389,6 +2389,7 @@ class Daf:
     from_csv_file    = classmethod(daf_convert._from_csv_file)
     to_csv_file      = daf_convert._to_csv_file
     to_csv_buff      = daf_convert._to_csv_buff
+    to_csv_gz        = daf_convert._to_csv_gz
     buff_to_file     = staticmethod(daf_convert._buff_to_file)
     from_directory   = classmethod(daf_convert._from_directory)
     from_numpy       = classmethod(daf_convert._from_numpy)

@@ -35,6 +35,22 @@ The Daf CSV came out at 19.45 MB, as ae4_GA's did. Each format was read back equ
 - The random CRC and the sizes are most of what is left. A 32-bit random value cannot be compressed.
 - Scratch script: zipcase.py in the session's scratch folder, not kept.
 
-## Open
+## AuditEngine's view, 2026-12-12
 
-Q356 in the questions file, compact saved tables.
+In 2026-12-12_193812__auditengine__daffodil__view-on-compact-saved-tables.md. DB.py would gzip in
+write_buff_to_fp() and detect gzip on read in load_data_fp(), by its first two bytes. Names stay the same,
+since pipeline_def.py names each stage's files by path. Only s3_mirrored files, which only AuditEngine
+reads, would be gzip. Read support reaches the Lambdas before anything writes gzip. gzip with mtime=0,
+so the same table gives the same S3 etag. No columnar format: the big tables are SqlDaf now.
+
+## Built, 2026-12-12, Q356 a
+
+- `to_csv_gz()`: the CSV text as UTF-8, gzip level 6, mtime=0. The same table gives the same bytes.
+- `to_csv_file()` writes gzip for a name ending in `.gz`.
+- `from_csv_buff()` reads gzip bytes. `from_csv()` reads a gzip file, http body or S3 body, found by the
+  first two bytes, as a stream, so a large file is not held twice. A stream with only read(), as an S3
+  body, is wrapped in io.BufferedReader so it can be peeked. Bytes in memory are read and sought back.
+  Web and S3 reads still leave out blank lines, as iter_lines() did.
+- `SqlDaf.from_csv()` opens a gzip file with gzip.open, found the same way.
+- Timing on the case: write CSV 0.79 s, 19.45 MB. Write gzip 1.44 s, 3.71 MB. Read with dtypes:
+  plain 0.72 s, gzip 0.81 s. Reading a plain local file is no slower than before.

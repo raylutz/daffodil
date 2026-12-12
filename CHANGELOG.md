@@ -10,6 +10,7 @@ all prior releases. Plans for future moved to ROADMAP.md.
 ## [Unreleased]
 
 ### Added
+- Gzip CSV. `to_csv_gz()` gives a table's CSV as gzip bytes, the same bytes each time, since the gzip header holds no time. `to_csv_file()` writes gzip for a name that ends in `.gz`. `from_csv()`, `from_csv_buff()` and `SqlDaf.from_csv()` read gzip, found by its first two bytes whatever the name, from a path, http or s3://. A table of 141,350 paths and numbers went from 19.5 MB to 3.7 MB. AuditEngine's DB.py can then write gzip under the same names. Ray chose it on 2026-12-12, Q356.
 - `joint_apply()`, on a Daf and a SqlDaf. It combines several tables by key with a function, as `Daf.joint_apply(tables_klodaf, func, required=None)`. `required` names the tables a key must be in. None makes every table required, and an empty list combines every key of every table. A key is combined only if every required table has it. A table not named adds its row where it has the key. The function gets the key and a KeyedList of each table's row, itself a KeyedList by that table's own columns, or None. The KeyedLists are made once and pointed at each next row with no copy, so they are valid only during the call. It returns rows for the outputs it names. Each required table gets a residue, its rows whose key another required table lacks. On a SqlDaf the residues are found set-based in SQL first, and the rows are read in one joined query, a batch at a time. About 13 us a key on 200,000 keys. AuditEngine asked for it, and Ray approved it on 2026-11-19, Q348.
 
 ## [0.11.0] - (2026-11-11)

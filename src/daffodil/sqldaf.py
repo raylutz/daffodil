@@ -5,6 +5,7 @@
 
 import os
 import csv
+import gzip
 import glob
 import json
 import threading
@@ -53,6 +54,15 @@ T_klosdaf: TypeAlias = "KeyedList[Any, SqlDaf]"     # a KeyedList of SqlDaf, one
 
 
 # ---- the parts that differ between engines ----
+
+def _open_csv_text(csv_path: str) -> Any:
+    """ A CSV file opened as text for csv.reader. A gzip file, found by its first two bytes, is decompressed as it is read. """
+    with open(csv_path, 'rb') as probe_f:
+        is_gzip: bool = probe_f.read(2) == b'\x1f\x8b'
+    if is_gzip:
+        return gzip.open(csv_path, 'rt', newline='', encoding='utf-8')
+    return open(csv_path, newline='', encoding='utf-8')
+
 
 def quote_name(name: str) -> str:
     """
@@ -896,6 +906,9 @@ class SqlDaf(Daf):
         files of a pattern are loaded in sorted order, and a list in its own order. All the
         rows go into one table. This is the interface of `read_csv()` in dask.
 
+        A gzip file, as `Daf.to_csv_file()` writes for a name that ends in `.gz`, is decompressed
+        as it is read. Gzip is found by its first two bytes, whatever the name.
+
         Each file has the column names in its first line. SQLite puts the values of a row into the
         columns by position, so a file whose columns differ would load into the wrong columns.
         By default, every file must have the names of the first file, in the same order, or
@@ -1011,7 +1024,7 @@ class SqlDaf(Daf):
         first_header_ls: T_ls = []
         csv_path: str
         for csv_path in paths_ls:
-            with open(csv_path, newline='', encoding='utf-8') as csv_f:
+            with _open_csv_text(csv_path) as csv_f:
                 header_ls: T_ls = next(csv.reader(csv_f, delimiter=delimiter), [])
             file_cols_lol.append(Daf(cols=header_ls).columns() if header_ls else [])
             first_header_ls = first_header_ls or header_ls
@@ -1040,7 +1053,7 @@ class SqlDaf(Daf):
         def rows() -> Iterator[T_la]:
             csv_path: str
             for csv_path in paths_ls:
-                with open(csv_path, newline='', encoding='utf-8') as csv_f:
+                with _open_csv_text(csv_path) as csv_f:
                     reader: Iterator[T_ls] = csv.reader(csv_f, delimiter=delimiter)
                     file_header_ls: T_ls = next(reader, [])
                     if not file_header_ls:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import io
 import csv
+import gzip
 import json
 from pathlib import Path
 
@@ -1092,6 +1093,10 @@ def _from_csv(cls: 'type[Daf]', source: str | Path, **kwargs: Any) -> 'Daf':
     `s3://bucket/key` name. The `requests` and `boto3` packages are imported only
     when they are needed.
 
+    A gzip file is decompressed as it is read, whatever its name, since gzip is found by its first
+    two bytes. So a `.csv.gz` file reads as a `.csv` file does, and so does a file named `.csv`
+    that holds gzip, as a store may keep it.
+
     Every value is read as text. Call `apply_dtypes()` on the result to convert
     them. Giving `dtypes` here also converts them, but that is deprecated. The other keyword arguments, such as `keyfield`, are those of
     `from_csv_buff()`. The length of each row is not checked. See `from_csv_buff()`.
@@ -1147,7 +1152,8 @@ def _from_csv(cls: 'type[Daf]', source: str | Path, **kwargs: Any) -> 'Daf':
             import requests  # Import only if needed
             response = requests.get(source, stream=True)
             response.raise_for_status()
-            data_stream = (line.decode("utf-8") for line in response.iter_lines() if line)
+            response.raw.decode_content = True              # undo a Content-Encoding of the transfer, as iter_lines() did.
+            data_stream = _lines_of(_csv_text_stream(response.raw))
         except ImportError:
             raise RuntimeError("Missing `requests` module. Install it via `pip install requests`.")
         except requests.RequestException as e:
@@ -1159,7 +1165,7 @@ def _from_csv(cls: 'type[Daf]', source: str | Path, **kwargs: Any) -> 'Daf':
             s3 = boto3.client("s3")
             bucket, key = source[5:].split("/", 1)  # Extract bucket and key
             obj = s3.get_object(Bucket=bucket, Key=key)
-            data_stream = (line.decode("utf-8") for line in obj["Body"].iter_lines() if line)
+            data_stream = _lines_of(_csv_text_stream(obj["Body"]))
         except ImportError:
             raise RuntimeError("Missing `boto3` module. Install it via `pip install boto3`.")
         except Exception as e:
@@ -1167,8 +1173,8 @@ def _from_csv(cls: 'type[Daf]', source: str | Path, **kwargs: Any) -> 'Daf':
 
     else:  # Assume local file with streaming
         try:
-            with open(source, "r", encoding="utf-8") as f:  # Use `with` to ensure closure
-                return cls.from_csv_buff(csv_buff=f, **kwargs)
+            with open(source, "rb") as binary_f:  # Use `with` to ensure closure
+                return cls.from_csv_buff(csv_buff=_csv_text_stream(binary_f), **kwargs)
         except Exception as e:
             raise RuntimeError(f"Failed to read local file: {e}")
 
@@ -1194,6 +1200,9 @@ def _from_csv_buff(
     r"""
     Make a Daf from CSV text, bytes or an iterator of lines.
 
+    Bytes that are gzip, as `to_csv_gz()` gives, are decompressed as they are read. Gzip is found by
+    its first two bytes.
+
     The first row holds the column names, unless `noheader` is True. Quoted fields
     may hold commas. Empty rows at the end are dropped. Cells are text, unless
     `dtypes` is given. Then the cells are converted, and list and dict columns
@@ -1216,7 +1225,7 @@ def _from_csv_buff(
     rows, call `force_rectangular()`. It raises `ValueError` for a row that is too long.
 
     Args:
-        csv_buff: The CSV, as text, bytes or an iterator of lines.
+        csv_buff: The CSV, as text, bytes, gzip bytes, or an iterator of lines.
         keyfield: Column, or tuple or list of columns, whose values identify rows.
         dtypes: Type for each column. Deprecated: call `apply_dtypes()` on the result instead.
         noheader: If True, the first row is data, and the Daf has no column names.
@@ -1364,7 +1373,7 @@ def _from_csv_buff(
     # in the case of bytes, this will set up a conversion of the stream.
     # Converts bytes into a file-like object without reading everything at once.
     if isinstance(csv_buff, bytes):
-        csv_buff = io.TextIOWrapper(io.BytesIO(csv_buff), encoding="utf-8")
+        csv_buff = _csv_text_stream(io.BytesIO(csv_buff))
 
     # the following will be able to stream from the source and convert directly to lol.
     data_lol = daf_utils.buff_csv_to_lol(csv_buff, user_format=user_format, sep=sep, include_cols=include_cols, dtypes=dtypes)
@@ -1497,6 +1506,9 @@ def _to_csv_file(
     r"""
     Write the Daf to a CSV file.
 
+    A name that ends in `.gz` gets gzip, as `to_csv_gz()` makes it, often a fifth of the size or less.
+    The same table always gives the same bytes. `from_csv()` reads either kind.
+
     The file has a header row of column names unless `include_header` is False.
     Each cell is written as text, so lists and dicts are written in their `str()`
     form. A NULL cell is written as nothing. The default line ending is `\r\n`.
@@ -1535,9 +1547,30 @@ def _to_csv_file(
         True
         >>> open(path).read()
         'a1,3\nb2,10\n'
+
+        A name that ends in `.gz` gets gzip, and `from_csv()` reads it back:
+
+        >>> gz_path = os.path.join(tempfile.mkdtemp(), 'people.csv.gz')
+        >>> daf.to_csv_file(gz_path) == gz_path
+        True
+        >>> open(gz_path, 'rb').read(2)
+        b'\x1f\x8b'
+        >>> Daf.from_csv(gz_path)
+        <BLANKLINE>
+        | id |   name    |
+        | -: | --------: |
+        | p1 | Ana Lopez |
+        <BLANKLINE>
+        %% daf rows=1; cols=2; keyfield=''; name=''
+        <BLANKLINE>
     """
     if isinstance(file_path, Path):  # Convert Path object to string
         file_path = str(file_path)
+
+    if file_path.endswith('.gz'):
+        gz_bytes: bytes = self.to_csv_gz(line_terminator=line_terminator, include_header=include_header)
+        daf_utils.write_buff_to_fp(gz_bytes, file_path, fmt='.gz', rtype='binary')
+        return file_path
 
     buff = self.to_csv_buff(
             line_terminator=line_terminator,
@@ -1547,6 +1580,116 @@ def _to_csv_file(
     type(self).buff_to_file(buff, file_path=file_path, fmt='.csv') #, append=append_mode)
 
     return file_path
+
+
+# ---- gzip
+# A file or buffer that starts with these two bytes is gzip, whatever its name.
+GZIP_MAGIC: bytes = b'\x1f\x8b'
+
+
+class _RawReader(io.RawIOBase):
+    """ A stream with only read(), as an S3 body, made readable by io.BufferedReader, which can peek. """
+
+    def __init__(self, source: Any) -> None:
+        self.source: Any = source
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        data: bytes = self.source.read(len(buffer))
+        buffer[:len(data)] = data
+        return len(data)
+
+
+def _csv_text_stream(binary: Any) -> Any:
+    """
+    The text of a binary stream of CSV, read as UTF-8, and decompressed on the way if it is gzip.
+
+    Gzip is found by its first two bytes, not by a name, so a gzip file read under any name works.
+    The stream is read as it goes, so a large file is not held in memory twice.
+    """
+    buffered: Any = binary
+    head: bytes
+    if hasattr(binary, 'peek'):
+        head = binary.peek(2)[:2]
+    elif getattr(binary, 'seekable', lambda: False)():      # bytes in memory, which the CSV reader may also seek in.
+        head = binary.read(2)
+        binary.seek(0)
+    else:                                           # a stream with only read(), as an S3 body.
+        buffered = io.BufferedReader(_RawReader(binary))
+        head = buffered.peek(2)[:2]
+    if head == GZIP_MAGIC:
+        buffered = gzip.GzipFile(fileobj=buffered)
+    return io.TextIOWrapper(buffered, encoding='utf-8')
+
+
+def _lines_of(text_stream: Any) -> Any:
+    """ The lines of a text stream, without their line endings, leaving out blank lines, as a web or S3 read gives them. """
+    return (line.rstrip('\r\n') for line in text_stream if line.rstrip('\r\n'))
+
+
+def _to_csv_gz(
+        self: 'Daf',
+        line_terminator:    str | None = None,
+        include_header:     bool = True,
+        ) -> bytes:
+    r"""
+    Make gzip bytes of the CSV text of the Daf, for a compact file or upload.
+
+    It is `to_csv_buff()`, encoded as UTF-8 and compressed with gzip. A table of paths and numbers
+    is often a fifth of its CSV size, or less. `from_csv_buff()` and `from_csv()` read it back,
+    found as gzip by its first two bytes. `to_csv_file()` writes it for a name that ends in `.gz`.
+
+    The same table always gives the same bytes. The gzip header holds no time, so a store that
+    compares a file's hash, as S3 does with its ETag, sees no change when nothing changed.
+
+    Args:
+        line_terminator: The line ending. If None, `\r\n` is used.
+        include_header: If True, write the column names first.
+
+    Returns:
+        The gzip bytes.
+
+    Examples:
+        Make gzip bytes from a small Daf of people, and read them back:
+
+        >>> daf = Daf(cols=['id', 'name'], lol=[['p1', 'Ana Lopez'], ['p2', 'Ben Okafor']])
+        >>> daf
+        <BLANKLINE>
+        | id |    name    |
+        | -: | ---------: |
+        | p1 |  Ana Lopez |
+        | p2 | Ben Okafor |
+        <BLANKLINE>
+        %% daf rows=2; cols=2; keyfield=''; name=''
+        <BLANKLINE>
+        >>> gz_bytes = daf.to_csv_gz()
+        >>> gz_bytes[:2]
+        b'\x1f\x8b'
+        >>> Daf.from_csv_buff(gz_bytes)
+        <BLANKLINE>
+        | id |    name    |
+        | -: | ---------: |
+        | p1 |  Ana Lopez |
+        | p2 | Ben Okafor |
+        <BLANKLINE>
+        %% daf rows=2; cols=2; keyfield=''; name=''
+        <BLANKLINE>
+
+        The same table gives the same bytes each time:
+
+        >>> daf.to_csv_gz() == gz_bytes
+        True
+
+        Without the header line, and with another line ending:
+
+        >>> import gzip
+        >>> gzip.decompress(daf.to_csv_gz(line_terminator='\n', include_header=False))
+        b'p1,Ana Lopez\np2,Ben Okafor\n'
+    """
+    text: str = self.to_csv_buff(line_terminator=line_terminator, include_header=include_header)
+    return gzip.compress(text.encode('utf-8'), compresslevel=6, mtime=0)
 
 
 def _to_csv_buff(

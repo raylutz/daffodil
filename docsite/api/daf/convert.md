@@ -88,6 +88,10 @@ Creating a Daf from other data and files, and converting it back out.
     options:
       heading: "to_csv_buff"
 
+::: daffodil.daf_convert._to_csv_gz
+    options:
+      heading: "to_csv_gz"
+
 ::: daffodil.daf_convert._buff_to_file
     options:
       heading: "buff_to_file"

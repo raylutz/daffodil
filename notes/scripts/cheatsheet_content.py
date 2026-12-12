@@ -128,6 +128,7 @@ SECTIONS = [
         ("daf.to_md(show=['dtypes', 'quotes'])", "Markdown text, with each dtype in the header and text in quotes, to see the types"),
         ("daf[0:3].to_md()", 'these rows as Markdown, every row, no summary line. Use it in reports, not an f-string'),
         ("daf.to_csv_file('out.csv')", 'a CSV file'),
+        ("daf.to_csv_file('out.csv.gz')", 'a gzip CSV file. from_csv() reads gzip by its bytes, whatever the name'),
         ("daf.to_pandas_df()", 'a pandas DataFrame'),
     ], []),
 

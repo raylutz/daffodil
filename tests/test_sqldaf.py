@@ -3782,3 +3782,12 @@ def test_joint_apply_sqldaf_required_lists_match_daf():
         assert [sql_res[n].to_daf().lol for n in sql_res.keys()] == [daf_res[n].lol for n in daf_res.keys()], required
     assert daf_out['o'].lol == [['p2', 'people,visits,notes'], ['p1', 'people,visits']]
 
+
+
+def test_sqldaf_from_csv_reads_a_gzip_file(tmp_path):
+    """ A gzip file, found by its first bytes, loads as the plain file does, even under a .csv name. """
+    daf: Daf = Daf(cols=['id', 'age'], keyfield='id', lol=[['p1', 34], ['p2', 52]])
+    gz_path: str = str(tmp_path / 'people.csv')
+    open(gz_path, 'wb').write(daf.to_csv_gz())
+    sdaf: SqlDaf = SqlDaf.from_csv(gz_path, keyfield='id')
+    assert sdaf.to_daf().lol == [['p1', '34'], ['p2', '52']]

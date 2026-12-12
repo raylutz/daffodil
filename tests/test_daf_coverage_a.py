@@ -1,6 +1,7 @@
 # test_daf_coverage_a
 # Targeted coverage tests for src/daffodil/daf.py (lines 1-4500).
 
+import io
 import sys
 import types
 from types import MappingProxyType
@@ -147,8 +148,12 @@ def _fake_boto3(get_object):
 
 def test_from_csv_s3_reads_stream(monkeypatch):
     class _Body:
-        def iter_lines(self):
-            return iter([b'a,b', b'1,2', b'', b'3,4'])
+        """ An S3 body has read(). A blank line in it is left out. """
+        def __init__(self):
+            self._data = io.BytesIO(b'a,b\n1,2\n\n3,4\n')
+
+        def read(self, n=-1):
+            return self._data.read(n)
 
     mod, calls = _fake_boto3(lambda: {'Body': _Body()})
     monkeypatch.setitem(sys.modules, 'boto3', mod)
