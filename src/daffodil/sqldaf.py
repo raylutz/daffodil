@@ -21,6 +21,7 @@ from daffodil.daf import Daf, NULL, KeysDisabledError
 from daffodil.keyedlist import KeyedList
 from daffodil.lib.daf_types import T_ls, T_la, T_lola, T_di, T_da, T_ss, T_sa, T_kva, T_dtype_dict, T_copybits
 import daffodil.lib.daf_utils as daf_utils
+import daffodil.lib.daf_schema as daf_schema
 import daffodil.lib.daf_namespace as daf_namespace
 from daffodil.lib.daf_sql import sqlite3
 import daffodil.sqldaf_read as sqldaf_read
@@ -3730,6 +3731,76 @@ class SqlDaf(Daf):
             self.conn.execute(f'UPDATE {quote_name(self.name)} SET {", ".join(set_ls)}')
             self.dtypes = merged_dtypes
             self._meta_update()
+        return self
+
+
+    def check_schema(self, max_report: int = 10, cols_only: bool = False) -> 'SqlDaf':     # type: ignore[override]
+        r"""
+        Check that the table's columns are those of its schema, as [`Daf.check_schema(cols_only=True)`][daffodil.lib.daf_schema._check_schema] does.
+
+        Writers comply with the schema, and readers allow differences. A writer checks before it saves a
+        table, so the file meets the current schema. Only the columns are checked, so no row is read.
+        The table must have every column its dtypes name, and no column they do not. Their order is not
+        checked.
+
+        A check of every cell is not supported on a SqlDaf, since it would read the whole table into
+        Python. Check a Daf of the rows, from `to_daf()`, for that.
+
+        Args:
+            max_report: Not used. Kept so that code written for a Daf runs.
+            cols_only: Must be True. Checking the cells raises NotImplementedError.
+
+        Returns:
+            This SqlDaf, unchanged, when the columns fit.
+
+        Raises:
+            ValueError: A column of the schema is missing, or the table has a column the schema does not name.
+            NotImplementedError: `cols_only` is False.
+
+        Examples:
+            Create a small SqlDaf table of orders, with a schema of its columns:
+
+            >>> import tempfile
+            >>> SqlDaf.db_path = tempfile.mkdtemp() + '/job.db'
+            >>> orders_sdaf = SqlDaf('orders', cols=['id', 'qty'], keyfield='id', lol=[['o1', 12], ['o2', 30]],
+            ...                      dtypes={'id': str, 'qty': int})
+            >>> orders_sdaf
+            <BLANKLINE>
+            | id | qty |
+            | -: | --: |
+            | o1 |  12 |
+            | o2 |  30 |
+            <BLANKLINE>
+            %% sdaf rows=2; cols=2; keyfield='id'; name='orders'
+            <BLANKLINE>
+
+            Before writing it out, check that its columns are those of the schema:
+
+            >>> orders_sdaf.check_schema(cols_only=True)
+            <BLANKLINE>
+            | id | qty |
+            | -: | --: |
+            | o1 |  12 |
+            | o2 |  30 |
+            <BLANKLINE>
+            %% sdaf rows=2; cols=2; keyfield='id'; name='orders'
+            <BLANKLINE>
+
+            A schema that has gained a column the table lacks does not fit:
+
+            >>> orders_sdaf.dtypes = {'id': str, 'qty': int, 'price': float}
+            >>> orders_sdaf.check_schema(cols_only=True)
+            Traceback (most recent call last):
+            ...
+            ValueError: check_schema(): the columns do not fit the schema:
+              missing: ['price']
+        """
+        if not cols_only:
+            raise NotImplementedError("check_schema() of every cell is not supported on a SqlDaf. "
+                                      "Pass cols_only=True, or check a Daf of the rows from to_daf().")
+        problems_ls: T_ls = daf_schema.schema_column_problems(list(self.hd), self.dtypes or {}, set())
+        if problems_ls:
+            raise ValueError("check_schema(): the columns do not fit the schema:\n  " + "\n  ".join(problems_ls))
         return self
 
 

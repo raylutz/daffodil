@@ -56,6 +56,8 @@
 
 ::: daffodil.sqldaf.SqlDaf.apply_dtypes
 
+::: daffodil.sqldaf.SqlDaf.check_schema
+
 ## Add-ons
 
 See the Guide page [Add-ons](../../guide/addons.md).

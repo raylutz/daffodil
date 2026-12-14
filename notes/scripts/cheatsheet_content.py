@@ -109,6 +109,7 @@ SECTIONS = [
         ("daf.apply_dtypes(dtypes=types)", "convert text to types, in place: the columns the dtypes name that the table has"),
         ("daf.apply_dtypes(dtypes={'qty': int}, cols=['qty'])", 'convert only some columns'),
         ("daf.apply_dtypes(cols=['id', 'qty'])", "convert only the columns a reader uses, by the Daf's dtypes. Each must exist, unless silent_error=True; others are left alone"),
+        ("daf.check_schema(cols_only=True)", "check that the columns are those of the schema, before writing. Reads no cell"),
     ], ["NULL, a missing value, is `''`, the empty string. dtypes describe the columns, and do not force them. "
         "A cell can hold any Python object."]),
 

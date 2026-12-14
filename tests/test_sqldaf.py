@@ -3807,3 +3807,14 @@ def test_sqldaf_apply_dtypes_empty_cols_and_missing_names():
     sdaf.apply_dtypes(cols=['age', 'nope'], silent_error=True)
     assert sdaf.to_daf().lol == [['p1', 34, '9']]
 
+
+
+def test_sqldaf_check_schema_cols_only():
+    """ A SqlDaf checks its columns against its dtypes. Checking every cell is not supported. """
+    sdaf: SqlDaf = SqlDaf.from_daf(Daf(cols=['id', 'qty'], keyfield='id', lol=[['o1', 12]], dtypes={'id': str, 'qty': int}), name='orders')
+    assert sdaf.check_schema(cols_only=True) is sdaf
+    sdaf.dtypes = {'id': str, 'qty': int, 'price': float}
+    with pytest.raises(ValueError, match=r"missing: \['price'\]"):
+        sdaf.check_schema(cols_only=True)
+    with pytest.raises(NotImplementedError):
+        sdaf.check_schema()

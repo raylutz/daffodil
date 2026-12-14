@@ -458,9 +458,44 @@ _SCHEMA_CELL_CLASSES: Dict[type, Tuple[type, ...]] = {
     }
 
 
-def _check_schema(self: 'Daf', max_report: int = 10) -> 'Daf':
+def schema_column_problems(cols_ls: T_ls, dtypes: Any, required_set: set) -> T_ls:
+    """
+    The ways a table's columns differ from its schema, for `check_schema(cols_only=True)`, as lines of text.
+
+    The schema's columns are those its dtypes name, and its required columns. A single dtype for every
+    column names none, so then only the required columns are checked.
+    """
+    schema_cols_ls: T_ls = list(dict.fromkeys((list(dtypes) if isinstance(dtypes, dict) else []) + sorted(required_set)))
+    if not schema_cols_ls:
+        return []
+    cols_set: set = set(cols_ls)
+    schema_set: set = set(schema_cols_ls)
+    problems_ls: T_ls = []
+    missing_ls: T_ls = [col for col in schema_cols_ls if col not in cols_set]
+    extra_ls: T_ls = [col for col in cols_ls if col not in schema_set]
+    if missing_ls:
+        problems_ls.append(f"missing: {missing_ls}")
+    if extra_ls and isinstance(dtypes, dict) and dtypes:
+        problems_ls.append(f"not in the schema: {extra_ls}")
+    return problems_ls
+
+
+def _check_schema(
+        self:           'Daf',
+        max_report:     int = 10,           # how many bad cells the error lists.
+        cols_only:      bool = False,       # if True, check only that the columns are those of the schema, and read no cell.
+        ) -> 'Daf':
     """
     Check that every cell fits the dtypes and the required columns. Raise if one does not.
+
+    Writers comply with the schema, and readers allow differences. A reader converts what it uses, with
+    `apply_dtypes()`, which is lenient: a schema and a table may differ in their columns. A writer checks,
+    with this method, before it saves a table, so the file meets the current schema.
+
+    With `cols_only=True`, only the columns are checked, and no cell is read, so it costs almost nothing
+    on a large table. The table must have every column the schema names, and no column it does not.
+    Their order is not checked. Use it before writing a table, or when a reader must have the whole
+    schema, whichever columns it converts.
 
     Loading does not check the data, so that it stays fast. `apply_dtypes()` leaves a
     cell that does not convert as text, and an empty cell is NULL. Call this method
@@ -481,13 +516,15 @@ def _check_schema(self: 'Daf', max_report: int = 10) -> 'Daf':
 
     Args:
         max_report: How many bad cells the error lists. The error also gives the total.
+        cols_only: If True, check only that the columns are those of the schema, and read no cell.
 
     Returns:
         This Daf, unchanged, when every cell fits.
 
     Raises:
         ValueError: A cell does not fit its dtype, a required cell is NULL, or a
-            required column is missing.
+            required column is missing. With `cols_only`, a column of the schema is missing, or
+            the table has a column the schema does not name.
 
     Examples:
         Describe the columns in a Markdown table: their names, types and which are required:
@@ -540,6 +577,31 @@ def _check_schema(self: 'Daf', max_report: int = 10) -> 'Daf':
         ...
         ValueError: check_schema(): 3 cells do not fit the schema. The first 1:
           row 0, column 'qty': 'n/a' is not int
+
+        Check only the columns, before writing a table. The cells are not read, so the bad quantities
+        pass. This table has the columns of its schema:
+
+        >>> bad.check_schema(cols_only=True)
+        <BLANKLINE>
+        | id | qty  |
+        | -: | ---: |
+        | o1 |  n/a |
+        | o2 |  tbd |
+        | o3 | none |
+        <BLANKLINE>
+        %% daf rows=3; cols=2; keyfield=''; name=''
+        <BLANKLINE>
+
+        A table that lacks a column of the schema, and has one the schema does not name, does not fit:
+
+        >>> draft = Daf(cols=['id', 'note'], lol=[['o1', 'rush']])
+        >>> draft.dtypes = {'id': str, 'qty': int}
+        >>> draft.check_schema(cols_only=True)
+        Traceback (most recent call last):
+        ...
+        ValueError: check_schema(): the columns do not fit the schema:
+          missing: ['qty']
+          not in the schema: ['note']
     """
     from daffodil.lib.daf_utils import test_strbool, NULL
 
@@ -549,6 +611,14 @@ def _check_schema(self: 'Daf', max_report: int = 10) -> 'Daf':
         required_set = {name for name, flag in zip(schema.col('Name'), schema.col('Required')) if test_strbool(flag)}
 
     dtypes = self.dtypes or {}
+
+    # ---- Columns only: every column the schema names, and no other. No cell is read.
+    if cols_only:
+        schema_problems_ls: T_ls = schema_column_problems(list(self.hd), dtypes, required_set)
+        if schema_problems_ls:
+            raise ValueError("check_schema(): the columns do not fit the schema:\n  " + "\n  ".join(schema_problems_ls))
+        return self
+
     # A row is named by its key, or by its position when the key is missing or made of several columns.
     keyfield_idx = self.hd.get(self.keyfield) if isinstance(self.keyfield, str) and self.keyfield else None
     problems_ls: T_ls = []

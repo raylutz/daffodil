@@ -146,3 +146,35 @@ def test_one_bad_cell_message() -> None:
     daf.apply_dtypes(dtypes=daf.dtypes)
     with pytest.raises(ValueError, match=r"^check_schema\(\): 1 cell does not fit the schema:\n  row 0, column 'n': 'x' is not int$"):
         daf.check_schema()
+
+
+# ---- cols_only: the columns against the schema, with no cell read
+
+def test_check_schema_cols_only_passes_with_bad_cells_and_the_schema_columns():
+    daf = Daf(cols=['id', 'qty'], lol=[['o1', 'n/a']], dtypes={'id': str, 'qty': int})
+    assert daf.check_schema(cols_only=True) is daf
+    with pytest.raises(ValueError):
+        daf.check_schema()
+
+
+def test_check_schema_cols_only_reports_missing_and_extra_columns():
+    daf = Daf(cols=['id', 'note'], lol=[['o1', 'rush']])
+    daf.dtypes = {'id': str, 'qty': int}
+    with pytest.raises(ValueError, match=r"missing: \['qty'\]\n  not in the schema: \['note'\]"):
+        daf.check_schema(cols_only=True)
+
+
+def test_check_schema_cols_only_ignores_column_order_and_needs_required_columns():
+    schema = Daf.from_md('| Name | dtype | Required |\n|:-|:-|:-|\n| id | str | yes |\n| age | int | |\n')
+    daf = Daf(cols=['age', 'id'], lol=[['34', 'p1']]).apply_schema(schema)
+    assert daf.check_schema(cols_only=True) is daf
+    missing = Daf(cols=['age'], lol=[['34']])
+    missing.dtypes = {'age': int}
+    missing.schema = schema
+    with pytest.raises(ValueError, match="missing"):
+        missing.check_schema(cols_only=True)
+
+
+def test_check_schema_cols_only_with_no_dtypes_checks_nothing():
+    daf = Daf(cols=['a'], lol=[['x']])
+    assert daf.check_schema(cols_only=True) is daf

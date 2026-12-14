@@ -109,8 +109,10 @@ A reader often uses a few columns of a wide table, or a few of its rows. Convert
 4. Without `cols`, or with `cols=[]`, the columns the dtypes name are converted, those the table has.
    A schema may name more columns than the table has, and a table may have columns the schema does
    not name. Neither is an error. Those columns are left as they are, and none is dropped.
-5. That default is lenient. When every column of the schema must be there, name them all, as
-   `apply_dtypes(cols=list(daf.dtypes))`. A schema column the table lacks then raises `KeyError`.
+5. That default is lenient. Converting is not checking: readers allow differences, and writers comply
+   with the schema. To check that a table's columns are those of its schema, before writing it, call
+   `check_schema(cols_only=True)`. It reads no cell, so it costs almost nothing. `check_schema()` with
+   no argument also checks every cell against its dtype.
 6. `silent_error` matters only when `cols` names columns, as for a column only some versions of a file
    have. A named column that does not exist is then left out, and one with no dtype gets `default_type`.
 
@@ -127,12 +129,12 @@ loaded, and its cells hold their types in the database, so a Daf from `to_daf()`
 | -------------: | -----------: | -----------------: | ---: | --------: |
 |           'b2' |         2210 |             '1700' |   '' |       '4' |
 <BLANKLINE>
->>> # Strict: every column of the schema must be there. This schema names one the file lacks.
->>> bif.dtypes = {'ballot_id': str, 'image_h': int, 'image_dpi': int}
->>> bif.apply_dtypes(cols=list(bif.dtypes))
+>>> # A writer checks the columns against the schema before it saves. This file has two the schema lacks.
+>>> bif.check_schema(cols_only=True)
 Traceback (most recent call last):
 ...
-KeyError: "apply_dtypes(): cols names ['image_dpi'], which are not columns of this Daf. ..."
+ValueError: check_schema(): the columns do not fit the schema:
+  not in the schema: ['qr_x', 'batch_seq']
 ```
 
 ## bool columns

@@ -142,8 +142,10 @@ def _apply_dtypes(self: 'Daf', *,
       costs far more than leaving them.
 
     So the default is lenient: a schema and a table may differ in their columns, either way, with no
-    error. When every column of the schema must be there, name them all, as
-    `apply_dtypes(cols=list(daf.dtypes))`. Then a schema column the table lacks raises `KeyError`.
+    error. Converting is not checking. Readers allow differences, and writers comply with the schema.
+    To check that a table's columns are those of its schema, before writing it or where a reader needs
+    them all, call [`check_schema(cols_only=True)`][daffodil.lib.daf_schema._check_schema], which reads
+    no cell. `check_schema()` with no argument also checks that each cell fits its dtype.
 
     `silent_error` matters only when `cols` names columns. It is for a reader that names a column only
     some versions of a file have. With it, a named column that does not exist is left out, and a named
