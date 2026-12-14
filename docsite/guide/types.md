@@ -109,6 +109,10 @@ A reader often uses a few columns of a wide table, or a few of its rows. Convert
 4. Without `cols`, or with `cols=[]`, the columns the dtypes name are converted, those the table has.
    A schema may name more columns than the table has, and a table may have columns the schema does
    not name. Neither is an error. Those columns are left as they are, and none is dropped.
+5. That default is lenient. When every column of the schema must be there, name them all, as
+   `apply_dtypes(cols=list(daf.dtypes))`. A schema column the table lacks then raises `KeyError`.
+6. `silent_error` matters only when `cols` names columns, as for a column only some versions of a file
+   have. A named column that does not exist is then left out, and one with no dtype gets `default_type`.
 
 A selection of a Daf shares its rows with the table, so converting the selection converts those rows
 in the table too. A Daf from `SqlDaf.to_daf()` has rows of its own. Convert a SqlDaf's columns once, when it is
@@ -123,6 +127,12 @@ loaded, and its cells hold their types in the database, so a Daf from `to_daf()`
 | -------------: | -----------: | -----------------: | ---: | --------: |
 |           'b2' |         2210 |             '1700' |   '' |       '4' |
 <BLANKLINE>
+>>> # Strict: every column of the schema must be there. This schema names one the file lacks.
+>>> bif.dtypes = {'ballot_id': str, 'image_h': int, 'image_dpi': int}
+>>> bif.apply_dtypes(cols=list(bif.dtypes))
+Traceback (most recent call last):
+...
+KeyError: "apply_dtypes(): cols names ['image_dpi'], which are not columns of this Daf. ..."
 ```
 
 ## bool columns

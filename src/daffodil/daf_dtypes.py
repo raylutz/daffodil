@@ -141,6 +141,14 @@ def _apply_dtypes(self: 'Daf', *,
     - A column that is not converted is not dropped. It stays in the table as it is. Dropping columns
       costs far more than leaving them.
 
+    So the default is lenient: a schema and a table may differ in their columns, either way, with no
+    error. When every column of the schema must be there, name them all, as
+    `apply_dtypes(cols=list(daf.dtypes))`. Then a schema column the table lacks raises `KeyError`.
+
+    `silent_error` matters only when `cols` names columns. It is for a reader that names a column only
+    some versions of a file have. With it, a named column that does not exist is left out, and a named
+    column with no dtype gets `default_type`, where each would raise. Without `cols` it changes nothing.
+
     A reader that uses part of a table selects its rows first, then converts only the columns it uses,
     as `apply_dtypes(cols=['qty'])` for a 200 column table where the code adds up one column. A selection
     of a Daf shares its rows with the table, so converting the selection converts those rows in the
@@ -457,7 +465,16 @@ def _apply_dtypes(self: 'Daf', *,
         ...
         KeyError: "apply_dtypes(): cols names ['image_dpi'], which are not columns of this Daf. ..."
 
-        With `silent_error=True`, it is left out:
+        To require every column of the schema, name them all. Here the schema's columns are all there:
+
+        >>> print(bif.apply_dtypes(cols=list(bif.dtypes)).to_md(show=['dtypes', 'quotes']))
+        | ballot_id: str | image_h: int | image_w: int | qr_x | batch_seq |
+        | -------------: | -----------: | -----------: | ---: | --------: |
+        |           'b1' |         2200 |         1700 | '12' |       '3' |
+        |           'b2' |         2210 |         1700 |   '' |       '4' |
+        <BLANKLINE>
+
+        With `silent_error=True`, a named column that does not exist is left out:
 
         >>> print(bif.apply_dtypes(cols=['image_w', 'image_dpi'], silent_error=True).to_md(show=['dtypes', 'quotes']))
         | ballot_id: str | image_h: int | image_w: int | qr_x | batch_seq |
