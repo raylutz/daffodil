@@ -2145,12 +2145,29 @@ def test_apply_dtypes_cols_converts_only_the_named_columns_and_keeps_the_dtypes_
 
 
 def test_apply_dtypes_cols_accepts_one_name_as_text_and_an_empty_list():
+    """ One name converts that column. An empty list converts the columns the dtypes name. """
     daf = _text_daf()
     daf.apply_dtypes(cols='n')
     assert daf.lol[0] == ['1', '2.5', 7, 'x']
-    before = [list(r) for r in daf.lol]
     daf.apply_dtypes(cols=[])
-    assert daf.lol == before
+    assert daf.lol == [[1, 2.5, 7, 'x'], ['', 4.5, 8, 'y']]
+
+
+def test_apply_dtypes_without_cols_uses_the_columns_of_a_wider_schema_that_exist():
+    """ No cols, or cols=[], converts the schema's columns that the table has. Others on either side are left. """
+    for cols in (None, []):
+        daf = Daf(lol=[['1', 'x', '9']], cols=['a', 'c', 'extra'])
+        daf.dtypes = {'a': int, 'c': str, 'gone': int}
+        daf.apply_dtypes(cols=cols)
+        assert daf.lol == [[1, 'x', '9']], cols
+
+
+def test_apply_dtypes_missing_named_column_is_left_out_with_silent_error():
+    daf = _text_daf()
+    with pytest.raises(KeyError, match='nope'):
+        daf.apply_dtypes(cols=['a', 'nope'])
+    daf.apply_dtypes(cols=['a', 'nope'], silent_error=True)
+    assert daf.lol[0] == [1, '2.5', '7', 'x']
 
 
 def test_apply_dtypes_cols_does_not_check_or_touch_the_other_columns():
@@ -2218,10 +2235,10 @@ def test_the_old_pattern_of_saving_dtypes_and_converting_a_few_columns_still_wor
     assert daf.lol[0] == [1, '2.5', '7', 'x'] and daf.dtypes == {'a': int, 'b': float, 'n': int, 'c': str}
 
 
-def test_apply_dtypes_without_cols_still_raises_for_a_dtypes_that_leaves_out_a_column():
+def test_apply_dtypes_without_cols_converts_only_the_columns_the_dtypes_name():
     daf = _text_daf()
-    with pytest.raises(ValueError, match="missing dtypes"):
-        daf.apply_dtypes(dtypes={'a': int})
+    daf.apply_dtypes(dtypes={'a': int})
+    assert daf.lol == [[1, '2.5', '7', 'x'], ['', '4.5', '8', 'y']]
 
 
 def test_an_empty_cell_stays_null_in_a_number_column_and_the_sum_methods_skip_it():

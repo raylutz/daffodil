@@ -1037,11 +1037,14 @@ def test_apply_dtypes_cols_converts_only_those():
     assert t_sdaf.to_daf().lol == [[1, '2']]
 
 
-def test_apply_dtypes_missing_dtype_raises_unless_silent():
+def test_apply_dtypes_column_beyond_the_dtypes_is_left_and_a_named_one_needs_a_dtype():
+    """ Without cols, a column with no dtype is left as it is. Named in cols, it raises unless silent_error. """
     t_sdaf: SqlDaf = SqlDaf.from_daf(Daf(lol=[['1', '2']], cols=['a', 'b']), name='t')
+    t_sdaf.apply_dtypes(dtypes={'a': int})
+    assert t_sdaf.to_daf().lol == [[1, '2']]
     with pytest.raises(ValueError):
-        t_sdaf.apply_dtypes(dtypes={'a': int})
-    t_sdaf.apply_dtypes(dtypes={'a': int}, silent_error=True)
+        t_sdaf.apply_dtypes(dtypes={'a': int}, cols=['a', 'b'])
+    t_sdaf.apply_dtypes(dtypes={'a': int}, cols=['a', 'b'], silent_error=True)
     assert t_sdaf.to_daf().lol == [[1, '2']]
 
 
@@ -3791,3 +3794,16 @@ def test_sqldaf_from_csv_reads_a_gzip_file(tmp_path):
     open(gz_path, 'wb').write(daf.to_csv_gz())
     sdaf: SqlDaf = SqlDaf.from_csv(gz_path, keyfield='id')
     assert sdaf.to_daf().lol == [['p1', '34'], ['p2', '52']]
+
+
+def test_sqldaf_apply_dtypes_empty_cols_and_missing_names():
+    """ cols=[] converts the columns the dtypes name. A missing named column raises, unless silent_error. """
+    sdaf: SqlDaf = SqlDaf.from_daf(Daf(cols=['id', 'age', 'extra'], keyfield='id', lol=[['p1', '34', '9']]), name='ages')
+    sdaf.dtypes = {'id': str, 'age': int}
+    with pytest.raises(KeyError, match='nope'):
+        sdaf.apply_dtypes(cols=['age', 'nope'])
+    sdaf.apply_dtypes(cols=[])
+    assert sdaf.to_daf().lol == [['p1', 34, '9']]
+    sdaf.apply_dtypes(cols=['age', 'nope'], silent_error=True)
+    assert sdaf.to_daf().lol == [['p1', 34, '9']]
+

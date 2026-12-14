@@ -101,15 +101,18 @@ A reader often uses a few columns of a wide table, or a few of its rows. Convert
 0.04 s for each column of 200,000 rows, so convert only what the code works with as numbers or lists.
 
 1. Select the rows first, then convert the selection.
-2. Name in `cols` the columns the code uses as other than text.
-3. `cols` also checks that each named column exists, and raises `KeyError` for one that does not,
-   whatever `silent_error` says. Name the text columns the reader needs too: with `from_str`, the
-   default, a `str` column is checked and not converted.
-4. A column the dtypes do not name, such as one that newer code added to the file, is left alone.
-   Only a call without `cols` needs a dtype for every column.
+2. Name in `cols` the columns the code uses as other than text. If the code is not sure it will use a
+   column, leave it as text.
+3. A named column must exist, or `KeyError` is raised, unless `silent_error=True`, which leaves it out.
+   Name the text columns the reader needs too: with `from_str`, the default, a `str` column is
+   checked and not converted.
+4. Without `cols`, or with `cols=[]`, the columns the dtypes name are converted, those the table has.
+   A schema may name more columns than the table has, and a table may have columns the schema does
+   not name. Neither is an error. Those columns are left as they are, and none is dropped.
 
 A selection of a Daf shares its rows with the table, so converting the selection converts those rows
-in the table too. A Daf from `SqlDaf.to_daf()` has rows of its own.
+in the table too. A Daf from `SqlDaf.to_daf()` has rows of its own. Convert a SqlDaf's columns once, when it is
+loaded, and its cells hold their types in the database, so a Daf from `to_daf()` needs no conversion.
 
 ```pycon
 >>> # A table whose schema is older than its file: it lacks qr_x and batch_seq.

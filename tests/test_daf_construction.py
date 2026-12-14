@@ -122,10 +122,11 @@ def test_set_dtypes_no_hd_raises():
         Daf().set_dtypes()
 
 
-def test_apply_dtypes_mismatch_raises():
-    daf = Daf(lol=[[1, 'a']], cols=['id', 'name'])
-    with pytest.raises(ValueError):
-        daf.apply_dtypes(dtypes={'id': int}, silent_error=False)
+def test_apply_dtypes_leaves_a_column_beyond_the_dtypes():
+    """ A column the dtypes do not name is left as it is, with no error. """
+    daf = Daf(lol=[['1', 'a']], cols=['id', 'name'])
+    daf.apply_dtypes(dtypes={'id': int}, silent_error=False)
+    assert daf.lol == [[1, 'a']]
 
 
 def test_apply_dtypes_converts_columns():

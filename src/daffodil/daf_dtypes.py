@@ -123,42 +123,38 @@ def _apply_dtypes(self: 'Daf', *,
     Conversion is permissive. Text that is not a number stays as it is, and no error is
     raised. So a column with an `int` dtype can still hold some text after this call.
 
-    Conversion costs time, about 0.04 s for each column of 200,000 rows, so convert
-    only the columns that you use. Pass `cols` to name them. A column that is not
-    in `cols` is not converted, is not checked, and keeps its entry in the `dtypes`
-    of the Daf. Without `cols`, every column of the Daf is converted, and each one
-    needs a dtype.
+    ### Which columns are converted
 
-    ### Reading only part of a table
+    Converting costs time, about 0.04 s for each column of 200,000 rows, so convert only what the
+    code works with as numbers or lists. If a reader is not sure it will use a column, leave it as text.
 
-    A reader often uses a few columns of a wide table, or a few rows. Converting costs time, so
-    convert only what the code works with, as numbers or lists:
+    - With `cols`, the columns named there are converted, as their dtypes and `from_str` say. Each
+      named column must exist, or `KeyError` is raised. With `silent_error=True`, a named column that
+      does not exist is left out instead.
+    - Without `cols`, or with `cols=[]`, the columns that the dtypes name are converted, those the
+      table has. A schema may name more columns than the table has, as one schema for several tables
+      of different shapes. Those it lacks are left out, with no error.
+    - A column of the table that the dtypes do not name, such as one that newer code added to the
+      file, is never an error. It is left as it is.
+    - With `from_str`, the default, a `str` column is not converted, since its cells are text already.
+      So naming a text column in `cols` checks that it exists, and costs nothing more.
+    - A column that is not converted is not dropped. It stays in the table as it is. Dropping columns
+      costs far more than leaving them.
 
-    1. Select the rows first, then convert the selection. A table read from text stays text.
-    2. Convert only the columns the code uses as other than text. Name them in `cols`.
-    3. `cols` also checks that each named column exists. A missing one raises `KeyError`, whatever
-       `silent_error` says. To check that some text columns exist, name them too. With `from_str`,
-       the default, a `str` column is checked and not converted.
-    4. The types come from the `dtypes` of the Daf, as a schema sets them, or from the argument.
-       A column of the Daf that the dtypes do not name, such as one added by newer code, is not an
-       error when `cols` is given. It is left as it is.
+    A reader that uses part of a table selects its rows first, then converts only the columns it uses,
+    as `apply_dtypes(cols=['qty'])` for a 200 column table where the code adds up one column. A selection
+    of a Daf shares its rows with the table, so converting the selection converts those rows in the
+    table too. A Daf from `SqlDaf.to_daf()` has rows of its own, and its columns hold their types
+    already, so it needs no conversion.
 
-    So a reader of a 200 column table that adds up one column converts that one, as
-    `apply_dtypes(cols=['qty'])`. A selection of a Daf shares its rows with the table, so converting
-    the selection converts those rows in the table too. A Daf from `SqlDaf.to_daf()` has rows of its own.
+    The `dtypes` argument is a dict that maps a column name to a type, or one type for all columns.
+    Without `cols`, it replaces the `dtypes` of the Daf. With `cols`, it only supplies the types of
+    those columns, and the other entries of the `dtypes` of the Daf stay as they are. If neither the
+    argument nor the Daf has dtypes, nothing happens. With no columns defined, the names are taken
+    from the dtypes.
 
-    The `dtypes` argument is a dict that maps a column name to a type, or one type
-    for all columns. It may hold more columns than the Daf. Without `cols`, it
-    replaces the `dtypes` of the Daf. With `cols`, it only supplies the types of
-    those columns, and the other entries of the `dtypes` of the Daf stay as they
-    are. If neither the argument nor the Daf has dtypes, nothing happens. With no
-    columns defined, the names are taken from the dtypes.
-
-    Without `cols`, a `dtypes` that leaves out a column of the Daf raises
-    `ValueError`, unless `silent_error` is True. Then the column gets `default_type`,
-    which is `str` and is not converted, and the `dtypes` of the Daf are replaced by
-    the dict with that column added. That replaces the types of the columns that you
-    meant to convert later. To convert some columns and not others, use `cols`.
+    A column named in `cols` that has no dtype raises `ValueError`, unless `silent_error` is True.
+    Then it gets `default_type`, which is `str`, and is not converted unless `from_str` is False.
 
     Types must be plain types such as `int`, `float`, `bool`, `str`, `list`,
     `dict`, `tuple` or `set`. Annotations such as `List[str]` do not work.
@@ -199,18 +195,18 @@ def _apply_dtypes(self: 'Daf', *,
 
     Args:
         dtypes: Maps column names to types, or a single type for all columns.
-        cols: The columns to convert, or one column name. Each must exist. Others are left alone.
+        cols: The columns to convert, or one column name. None or [] for the columns the dtypes name.
         unflatten: If True, read list and dict columns from their text.
         from_str: If True, the cells are text, so `str` columns are not converted.
         default_type: The type to use for a column that has no dtype.
-        silent_error: If False, raise an error when a column has no dtype.
+        silent_error: If True, a named column that does not exist is left out, and one with no dtype gets `default_type`.
 
     Returns:
         This Daf, which has been changed.
 
     Raises:
-        ValueError: A column to convert has no dtype and `silent_error` is False.
-        KeyError: A name in `cols` is not a column of the Daf.
+        ValueError: A column named in `cols` has no dtype, and `silent_error` is False.
+        KeyError: A name in `cols` is not a column of the Daf, and `silent_error` is False.
         TypeError: A cell in an `int` or `float` column is not text and not a number.
 
     Examples:
@@ -402,21 +398,20 @@ def _apply_dtypes(self: 'Daf', *,
         |     '1' |        3 |
         <BLANKLINE>
 
-        A column with no dtype raises ValueError, unless `silent_error=True`. Then it gets
-        `default_type`, str by default, and is not converted:
+        A column the dtypes do not name is left as it is, with no error:
 
         >>> part = Daf(cols=['id', 'qty'], lol=[['a1', '3']])
-        >>> print(part.apply_dtypes(dtypes={'qty': int}, silent_error=True).to_md(show=['dtypes', 'quotes']))
-        | id: str | qty: int |
-        | ------: | -------: |
-        |    'a1' |        3 |
+        >>> print(part.apply_dtypes(dtypes={'qty': int}).to_md(show=['dtypes', 'quotes']))
+        |  id  | qty: int |
+        | ---: | -------: |
+        | 'a1' |        3 |
         <BLANKLINE>
 
-        With `silent_error=True` and `default_type`, a column with no dtype gets that type. Here the id
-        column gets str, and with `from_str=False` it is made text:
+        A column named in `cols` with no dtype raises, unless `silent_error=True` gives it `default_type`.
+        Here the id column gets str, and with `from_str=False` it is made text:
 
         >>> numbered = Daf(cols=['id', 'qty'], lol=[[1, '3']])
-        >>> print(numbered.apply_dtypes(dtypes={'qty': int}, silent_error=True, default_type=str, from_str=False).to_md(show=['dtypes', 'quotes']))
+        >>> print(numbered.apply_dtypes(dtypes={'qty': int}, cols=['id', 'qty'], silent_error=True, default_type=str, from_str=False).to_md(show=['dtypes', 'quotes']))
         | id: str | qty: int |
         | ------: | -------: |
         |     '1' |        3 |
@@ -436,29 +431,40 @@ def _apply_dtypes(self: 'Daf', *,
         %% daf rows=2; cols=5; keyfield='ballot_id'; name=''
         <BLANKLINE>
 
-        Without `cols`, every column needs a dtype, so the two new ones raise:
+        Without `cols`, the columns the schema names are converted, and the two new ones are left alone:
 
-        >>> bif.apply_dtypes()
-        Traceback (most recent call last):
-        ...
-        ValueError: dtypes mismatch. check the schema:...
-
-        Name the columns the reader uses. The text id is checked and left as text, the sizes are
-        converted, and the new columns are left alone:
-
-        >>> print(bif.apply_dtypes(cols=['ballot_id', 'image_h', 'image_w']).to_md(show=['dtypes', 'quotes']))
+        >>> print(bif.copy('editable').apply_dtypes().to_md(show=['dtypes', 'quotes']))
         | ballot_id: str | image_h: int | image_w: int | qr_x | batch_seq |
         | -------------: | -----------: | -----------: | ---: | --------: |
         |           'b1' |         2200 |         1700 | '12' |       '3' |
         |           'b2' |         2210 |         1700 |   '' |       '4' |
         <BLANKLINE>
 
-        A named column that does not exist raises, even with `silent_error=True`:
+        A reader that uses only the height names it, with the text id it also needs. The id is checked
+        and left as text, the height is converted, and the width is left as text:
 
-        >>> bif.apply_dtypes(cols=['ballot_id', 'image_dpi'], silent_error=True)
+        >>> print(bif.apply_dtypes(cols=['ballot_id', 'image_h']).to_md(show=['dtypes', 'quotes']))
+        | ballot_id: str | image_h: int | image_w: int (str) | qr_x | batch_seq |
+        | -------------: | -----------: | -----------------: | ---: | --------: |
+        |           'b1' |         2200 |             '1700' | '12' |       '3' |
+        |           'b2' |         2210 |             '1700' |   '' |       '4' |
+        <BLANKLINE>
+
+        A named column that does not exist raises:
+
+        >>> bif.apply_dtypes(cols=['ballot_id', 'image_dpi'])
         Traceback (most recent call last):
         ...
         KeyError: "apply_dtypes(): cols names ['image_dpi'], which are not columns of this Daf. ..."
+
+        With `silent_error=True`, it is left out:
+
+        >>> print(bif.apply_dtypes(cols=['image_w', 'image_dpi'], silent_error=True).to_md(show=['dtypes', 'quotes']))
+        | ballot_id: str | image_h: int | image_w: int | qr_x | batch_seq |
+        | -------------: | -----------: | -----------: | ---: | --------: |
+        |           'b1' |         2200 |         1700 | '12' |       '3' |
+        |           'b2' |         2210 |         1700 |   '' |       '4' |
+        <BLANKLINE>
     """
 
     """ convert columns of daf array to the datatypes specified in self.dtypes or in passed parameter.
@@ -476,7 +482,6 @@ def _apply_dtypes(self: 'Daf', *,
 
             if no dtypes is passed and self.dtypes is not defined, do nothing.
 
-            Unless silent_error is True, will check for columns consistency against the dtypes.
             Note: dtypes can be a SUPERSET of the columns. I.e. a single dtypes definition can be
                     used for a number of tables that differ only in which columns are included.
         """
@@ -484,6 +489,7 @@ def _apply_dtypes(self: 'Daf', *,
     if cols is not None:
         return self._apply_dtypes_to_cols(cols, dtypes, unflatten, from_str, default_type, silent_error)
 
+    # No cols means the columns the dtypes name, as cols=[] does. Given dtypes replace those of the Daf.
     if dtypes:
         self.dtypes = dtypes
 
@@ -492,55 +498,9 @@ def _apply_dtypes(self: 'Daf', *,
 
     # this adopts the hd from dtypes if not already defined.
     if not self.hd and self.dtypes and isinstance(self.dtypes, dict):
-        # self.dtypes, not the (possibly still-None if the caller didn't pass dtypes=)
-        # local dtypes param -- the guard above checks self.dtypes specifically.
         self._cols_to_hd(self.dtypes.keys())
-        # currently will not overwrite existing cols.
-        # (i.e. pass partial dtypes will alter only those cols)
 
-    if (
-        not silent_error
-        and isinstance(self.dtypes, dict)
-        and self.hd
-        and not set(self.hd).issubset(self.dtypes)
-        ):
-        missing = sorted(set(self.hd) - set(self.dtypes))
-        raise ValueError(
-            "dtypes mismatch. check the schema:\n"
-            f"missing dtypes for cols={missing}\n"
-            f"dtypes keys={sorted(self.dtypes)},\n"
-            f"cols={sorted(self.hd)}"
-        )
-    if not self.lol or not self.lol[0]:
-        # this can sometimes happen, no worries.
-        return self
-
-    # first calculate all columns to consider, that are not str or str and unflatten
-    for col in self.hd.keys():
-        if isinstance(self.dtypes, dict):           # this is the normal case, where each column is defined.
-            if col not in self.dtypes:
-                desired_type = default_type         # type not specified for a column, but it exists, use default_type
-                self.dtypes[col] = default_type     # make sure self.dtypes is updated.
-            desired_type = self.dtypes[col]
-        else:
-            desired_type = self.dtypes              # only one type is defined.
-
-        if (    desired_type is str and from_str or
-                desired_type in [list, dict] and not unflatten
-            ):
-            continue
-
-        # update this column if needed.
-        icol = self.hd[col]
-
-        # look up the conversion once for the column, not for each cell.
-        convert = daf_utils.get_converter(desired_type)
-
-        for row_la in self.lol:
-            row_la[icol] = convert(row_la[icol])
-        self._invalidate_kd_if_key([icol])          # a key such as '1' may now be 1.
-
-    return self
+    return self._apply_dtypes_to_cols([], None, unflatten, from_str, default_type, silent_error)
 
 
 def _apply_dtypes_to_cols(self: 'Daf',
@@ -574,13 +534,23 @@ def _apply_dtypes_to_cols(self: 'Daf',
         ValueError: A column to convert has no dtype and `silent_error` is False.
     """
     cols_ls = [cols] if isinstance(cols, str) else list(cols)
+    source = dtypes if dtypes else self.dtypes
 
+    # An empty list names the columns of the dtypes, as a schema gives them. A schema may name more
+    # columns than this table has, so those it lacks are left out, with no error.
+    if not cols_ls:
+        if not source:
+            return self
+        cols_ls = [col for col in source if col in self.hd] if isinstance(source, dict) else list(self.hd)
+
+    # A named column that does not exist raises, unless silent_error, which leaves it out.
     missing_cols = [col for col in cols_ls if col not in self.hd]
     if missing_cols:
-        raise KeyError(f"apply_dtypes(): cols names {missing_cols}, which are not columns of this Daf. "
-                       f"The columns are {list(self.hd)}.")
+        if not silent_error:
+            raise KeyError(f"apply_dtypes(): cols names {missing_cols}, which are not columns of this Daf. "
+                           f"The columns are {list(self.hd)}.")
+        cols_ls = [col for col in cols_ls if col in self.hd]
 
-    source = dtypes if dtypes else self.dtypes
     if not source:
         return self                                         # no dtypes at all, so nothing to convert to.
 

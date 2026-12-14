@@ -94,9 +94,20 @@ def test_apply_dtypes_adopts_hd_from_dtypes():
     assert daf.lol == [[1, 2]]
 
 
-def test_apply_dtypes_partial_dtypes_uses_default_type():
+def test_apply_dtypes_partial_dtypes_leaves_the_other_columns():
+    """ Partial dtypes convert their columns. The others stay as they are, and get no dtype. """
     daf = Daf(lol=[['1', '2']], cols=['a', 'b'])
-    daf.apply_dtypes(dtypes={'a': int}, silent_error=True)
+    daf.apply_dtypes(dtypes={'a': int})
+    assert daf.dtypes == {'a': int}
+    assert daf.lol == [[1, '2']]
+
+
+def test_apply_dtypes_named_column_with_no_dtype_uses_default_type_with_silent_error():
+    """ A column named in cols that has no dtype raises, unless silent_error, which gives it default_type. """
+    daf = Daf(lol=[['1', '2']], cols=['a', 'b'])
+    with pytest.raises(ValueError):
+        daf.apply_dtypes(dtypes={'a': int}, cols=['a', 'b'])
+    daf.apply_dtypes(dtypes={'a': int}, cols=['a', 'b'], silent_error=True)
     assert daf.dtypes == {'a': int, 'b': str}
     assert daf.lol == [[1, '2']]
 

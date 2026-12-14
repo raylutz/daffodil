@@ -3582,9 +3582,15 @@ class SqlDaf(Daf):
         typed Daf. Then each number becomes its text, as [`Daf.apply_dtypes()`][daffodil.daf_dtypes._apply_dtypes] gives, so 3 becomes '3'
         and 1.5 becomes '1.5'. The table then holds what `from_csv()` of the same rows holds.
 
+        Which columns are converted follows [`Daf.apply_dtypes()`][daffodil.daf_dtypes._apply_dtypes]. Without
+        `cols`, the columns the dtypes name that the table has. A column the dtypes do not name is left
+        as it is. A column named in `cols` must exist, unless `silent_error` is True.
+
+        Convert a SqlDaf's columns to their types once, when the table is loaded. Its cells then hold
+        their types in the database, so a Daf from `to_daf()`, or a selection of it, needs no conversion.
+
         Conversion does not check that every value got the requested type. A converted column
-        can still hold some text. `silent_error` does not change that. It is about a column that
-        has no dtype, not about a value that does not convert.
+        can still hold some text.
 
         All the columns are converted in one pass over the table, in one transaction.
         On 1,000,000 rows, two int columns took 1.8 s.
@@ -3601,16 +3607,16 @@ class SqlDaf(Daf):
 
         Args:
             dtypes: The types to convert to, by column. It may name columns that are not there. This SqlDaf's dtypes if None.
-            cols: Convert only these columns, or this one column. Every column if None, and each needs a dtype.
+            cols: Convert only these columns, or this one column. None or [] for the columns the dtypes name that the table has.
             from_str: If True, the cells are text, so str columns are not converted.
-            silent_error: If False, a column to convert that has no dtype raises ValueError. If True, it is left as it is.
+            silent_error: If True, a named column that does not exist, or that has no dtype, is left as it is.
 
         Returns:
             This SqlDaf, whose table has been changed.
 
         Raises:
-            KeyError: A name in `cols` is not a column.
-            ValueError: A column to convert has no dtype, and `silent_error` is False.
+            KeyError: A name in `cols` is not a column, and `silent_error` is False.
+            ValueError: A column named in `cols` has no dtype, and `silent_error` is False.
             NotImplementedError: A dtype is not int, float, bool, str, dict or list.
 
         Examples:
@@ -3654,13 +3660,9 @@ class SqlDaf(Daf):
             | 'p3' |             27 |            1.75 |            0 |
             <BLANKLINE>
 
-            Without `cols`, every column is converted, so each needs a dtype. A column without one raises, unless
-            `silent_error=True` leaves it as it is:
+            Without `cols`, the columns the dtypes name are converted, and the others are left as they are:
 
-            >>> people_sdaf.apply_dtypes(dtypes={'age': int})
-            Traceback (most recent call last):
-            ValueError: SqlDaf.apply_dtypes: no dtype for the columns ['id', 'height_m', 'member']. ...
-            >>> print(people_sdaf.apply_dtypes(dtypes={'age': int}, silent_error=True).to_md(show=['dtypes', 'quotes']))
+            >>> print(people_sdaf.apply_dtypes(dtypes={'age': int}).to_md(show=['dtypes', 'quotes']))
             |  id  | age: int (str) | height_m: float | member: bool |
             | ---: | -------------: | --------------: | -----------: |
             | 'p1' |             34 |            1.68 |            1 |
@@ -3685,11 +3687,15 @@ class SqlDaf(Daf):
         if not source_dtypes:
             return self
 
-        cols_ls: T_ls = list(self.hd) if cols is None else ([cols] if isinstance(cols, str) else list(cols))
-        col: str
-        for col in cols_ls:
-            if col not in self.hd:
-                raise KeyError(col)
+        cols_ls: T_ls = [] if cols is None else ([cols] if isinstance(cols, str) else list(cols))
+        if not cols_ls:                                         # no cols, or an empty list: the columns of the dtypes this table has.
+            cols_ls = [col for col in source_dtypes if col in self.hd]
+        missing_cols_ls: T_ls = [col for col in cols_ls if col not in self.hd]
+        if missing_cols_ls:
+            if not silent_error:
+                raise KeyError(f"SqlDaf.apply_dtypes(): cols names {missing_cols_ls}, which are not columns of this table. "
+                               f"The columns are {list(self.hd)}.")
+            cols_ls = [col for col in cols_ls if col in self.hd]
         missing_ls: T_ls = [col for col in cols_ls if col not in source_dtypes]
         if missing_ls and not silent_error:
             raise ValueError(f"SqlDaf.apply_dtypes: no dtype for the columns {missing_ls}. "
