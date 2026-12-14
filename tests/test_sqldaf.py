@@ -3818,3 +3818,45 @@ def test_sqldaf_check_schema_cols_only():
         sdaf.check_schema(cols_only=True)
     with pytest.raises(NotImplementedError):
         sdaf.check_schema()
+
+
+def test_sqldaf_cur_dtypes_from_csv_apply_dtypes_reopen_and_to_daf(tmp_path):
+    """ The state is set by from_csv(), kept by apply_dtypes() across a reopen, and passed on by to_daf(). """
+    csv_path: str = write_csv(str(tmp_path / 'stock.csv'), 'id,qty,price\na1,3,1.5\nb2,10,4.0\n')
+    sdaf: SqlDaf = SqlDaf.from_csv(csv_path, keyfield='id', dtypes={'id': str, 'qty': int})
+    assert sdaf.cur_dtypes == {'id': str, 'qty': int, 'price': str}
+    sdaf.apply_dtypes(dtypes={'price': float}, cols=['price'])
+    assert sdaf.cur_dtypes == {'id': str, 'qty': int, 'price': float}
+    again_sdaf: SqlDaf = SqlDaf('stock')
+    assert again_sdaf.cur_dtypes == {'id': str, 'qty': int, 'price': float}
+    daf: Daf = again_sdaf.to_daf()
+    assert daf.cur_dtypes == again_sdaf.cur_dtypes and daf.lol == [['a1', 3, 1.5], ['b2', 10, 4.0]]
+    assert again_sdaf.select_records(['b2']).to_daf().cur_dtypes == again_sdaf.cur_dtypes
+
+
+def test_sqldaf_cur_dtypes_skips_and_reconverts():
+    sdaf: SqlDaf = SqlDaf.from_daf(Daf(cols=['id', 'n'], keyfield='id', lol=[['a', '3']]), name='nums')
+    sdaf.apply_dtypes(dtypes={'n': int}, cols=['n'])
+    sdaf.sql("UPDATE nums SET n = '7'")
+    sdaf.apply_dtypes(dtypes={'n': int}, cols=['n'])
+    assert sdaf.to_daf().lol == [['a', '7']]
+    sdaf.apply_dtypes(dtypes={'n': int}, cols=['n'], reconvert=True)
+    assert sdaf.to_daf().lol == [['a', 7]]
+
+
+def test_sqldaf_cur_dtypes_from_daf_stores_dict_columns_as_text():
+    daf: Daf = Daf(cols=['id', 'prefs', 'n'], keyfield='id', lol=[['a', {'x': 1}, 3]])
+    daf.cur_dtypes = {'id': str, 'prefs': dict, 'n': int}
+    sdaf: SqlDaf = SqlDaf.from_daf(daf, name='prefs_t')
+    assert sdaf.cur_dtypes == {'id': str, 'prefs': str, 'n': int}
+
+
+def test_sqldaf_cur_dtypes_old_file_without_the_column(tmp_path):
+    """ A metadata table made before cur_dtypes reads as unknown, and gets the column on the next write. """
+    sdaf: SqlDaf = SqlDaf.from_daf(Daf(cols=['id', 'n'], keyfield='id', lol=[['a', '3']]), name='old_t')
+    with sdaf.transaction():
+        sdaf.conn.execute('ALTER TABLE daf_tables DROP COLUMN cur_dtypes')
+    assert SqlDaf('old_t').cur_dtypes is None
+    reopened: SqlDaf = SqlDaf('old_t')
+    reopened.apply_dtypes(dtypes={'n': int}, cols=['n'])
+    assert SqlDaf('old_t').cur_dtypes == {'n': int}

@@ -243,6 +243,18 @@ class Daf:
     ITERMODE_DICT = 'dict'
     ITERMODE_KEYEDLIST = 'keyedlist'
 
+    cur_dtypes: 'T_dtype_dict | None' = None
+    """
+    The last known conversion state of each column: the type its cells were last converted to by
+    `apply_dtypes()`, or str for a column that a reader of text, as `from_csv()`, read. None, or a
+    column it does not name, is unknown. `apply_dtypes()` skips a column whose state is already the
+    type wanted, so converting the same column twice costs nothing, whoever asks.
+
+    It is the last known state, not a check. Adding rows or writing cells does not change it. If new
+    cells need converting, set it to None, or pass `reconvert=True` to `apply_dtypes()`.
+    `copy()` and a selection carry it for the columns they keep, and `rename_cols()` follows the names.
+    """
+
     summary_tag: str = 'daf'
     """ The word after %% in the summary line of `str()` and `to_md(include_summary=True)`. A SqlDaf writes sdaf. `from_md()` reads both. """
 

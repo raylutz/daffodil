@@ -142,6 +142,14 @@ def _apply_dtypes(self: 'Daf', *,
     - A column that is not converted is not dropped. It stays in the table as it is. Dropping columns
       costs far more than leaving them.
 
+    A column already converted is not converted again. The Daf keeps the last known conversion state of
+    each column in [`cur_dtypes`][daffodil.daf.Daf.cur_dtypes]: the type it was last converted to, or
+    str for a column read from text. A column whose state is already the type wanted is skipped, so a
+    cached table can be converted a few columns at a time, by each reader for its own columns, and a
+    column one reader converted costs the next nothing. A column whose state is not known is converted.
+    Adding rows or writing cells does not change the state. When new cells need converting, pass
+    `reconvert=True`, or set `cur_dtypes` to None.
+
     So the default is lenient: a schema and a table may differ in their columns, either way, with no
     error. Converting is not checking. Readers allow differences, and writers comply with the schema.
     To check that a table's columns are those of its schema, before writing it or where a reader needs
@@ -211,6 +219,7 @@ def _apply_dtypes(self: 'Daf', *,
         from_str: If True, the cells are text, so `str` columns are not converted.
         default_type: The type to use for a column that has no dtype.
         silent_error: If True, a named column that does not exist is left out, and one with no dtype gets `default_type`.
+        reconvert: If True, convert even the columns whose last known state is already the type wanted.
 
     Returns:
         This Daf, which has been changed.
@@ -484,6 +493,38 @@ def _apply_dtypes(self: 'Daf', *,
         | -------------: | -----------: | -----------: | ---: | --------: |
         |           'b1' |         2200 |         1700 | '12' |       '3' |
         |           'b2' |         2210 |         1700 |   '' |       '4' |
+        <BLANKLINE>
+
+        A column already converted is skipped. A cached table read from text records each column as str,
+        and each conversion records its type:
+
+        >>> cache = Daf.from_csv_buff('id,qty,price\na1,3,1.5\nb2,10,4.0\n')
+        >>> cache.dtypes = {'id': str, 'qty': int, 'price': float}
+        >>> cache.cur_dtypes
+        {'id': <class 'str'>, 'qty': <class 'str'>, 'price': <class 'str'>}
+        >>> cache.apply_dtypes(cols=['qty']).cur_dtypes
+        {'id': <class 'str'>, 'qty': <class 'int'>, 'price': <class 'str'>}
+
+        A second reader asking for qty and price converts only price:
+
+        >>> cache.apply_dtypes(cols=['qty', 'price']).cur_dtypes
+        {'id': <class 'str'>, 'qty': <class 'int'>, 'price': <class 'float'>}
+
+        New rows added as text are not known to the record. Pass `reconvert=True` to convert them too:
+
+        >>> print(cache.append(['c3', '7', '2.5']).apply_dtypes(cols=['qty']).to_md(show='quotes'))
+        |  id  | qty | price |
+        | ---: | --: | ----: |
+        | 'a1' |   3 |   1.5 |
+        | 'b2' |  10 |   4.0 |
+        | 'c3' | '7' | '2.5' |
+        <BLANKLINE>
+        >>> print(cache.apply_dtypes(cols=['qty', 'price'], reconvert=True).to_md(show='quotes'))
+        |  id  | qty | price |
+        | ---: | --: | ----: |
+        | 'a1' |   3 |   1.5 |
+        | 'b2' |  10 |   4.0 |
+        | 'c3' |   7 |   2.5 |
         <BLANKLINE>
     """
 

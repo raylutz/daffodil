@@ -703,6 +703,7 @@ def _select_cols(
     cols_sdaf.has_rid        = False
     cols_sdaf.hd             = {col: idx for idx, col in enumerate(new_cols)}
     cols_sdaf.dtypes         = {col: typ for col, typ in self.dtypes.items() if col in new_cols}
+    cols_sdaf.cur_dtypes     = self._cur_dtypes_of(new_cols)
     cols_sdaf.is_temp        = True
     cols_sdaf.parent_sdaf    = None
     cols_sdaf.pending_sql    = (f'SELECT NULL AS {REF_COL}, ROW_NUMBER() OVER (ORDER BY {ORD_COL}) AS {ORD_COL}{cols_sql} '

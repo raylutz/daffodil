@@ -150,8 +150,10 @@ def _to_daf(self: 'SqlDaf', name: str | None = None) -> Daf:
     """
     self._resolve()
     lol: T_lola = [none_to_null(row_t) for row_t in self._select_rows()]
-    return Daf(lol=lol, cols=self.columns(), keyfield=self.keyfield, name=self.name if name is None else name,
-               dtypes=dict(self.dtypes) if self.dtypes else None)
+    new_daf: Daf = Daf(lol=lol, cols=self.columns(), keyfield=self.keyfield, name=self.name if name is None else name,
+                       dtypes=dict(self.dtypes) if self.dtypes else None)
+    new_daf.cur_dtypes = self._cur_dtypes_of(new_daf.hd)          # the cells come as the table holds them.
+    return new_daf
 
 
 def _write_csv(self: 'SqlDaf', text_f: Any, line_terminator: str | None, include_header: bool) -> None:

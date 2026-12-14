@@ -58,6 +58,8 @@
 
 ::: daffodil.sqldaf.SqlDaf.check_schema
 
+::: daffodil.sqldaf.SqlDaf.cur_dtypes
+
 ## Add-ons
 
 See the Guide page [Add-ons](../../guide/addons.md).

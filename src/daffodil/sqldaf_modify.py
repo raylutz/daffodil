@@ -1502,6 +1502,7 @@ def _drop_cols(self: 'SqlDaf', exclude_cols: T_ls | None = None) -> 'SqlDaf':
             self._execute(f'ALTER TABLE {quote_name(self.name)} DROP COLUMN {quote_name(col)}')
         self.hd = {col: idx for idx, col in enumerate(kept_ls)}
         self.dtypes = {col: typ for col, typ in self.dtypes.items() if col in self.hd}
+        self.cur_dtypes = self._cur_dtypes_of(self.hd)
         if self.keyfield in drop_ls:
             self.keyfield = ''
         self._meta_update()
@@ -1586,6 +1587,8 @@ def _rename_by_map(self: 'SqlDaf', old_to_new: T_ds) -> None:
             self._execute(f'ALTER TABLE {table_sql} RENAME COLUMN {quote_name(f"daf_tmp_col_{idx}")} TO {quote_name(new)}')
         self.hd = {old_to_new.get(col, col): idx for col, idx in self.hd.items()}
         self.dtypes = {old_to_new.get(col, col): typ for col, typ in self.dtypes.items()}
+        if self.cur_dtypes is not None:
+            self.cur_dtypes = {old_to_new.get(col, col): typ for col, typ in self.cur_dtypes.items()}
         self.keyfield = old_to_new.get(self.keyfield, self.keyfield)
         self._meta_update()
 

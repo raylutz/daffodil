@@ -113,7 +113,13 @@ A reader often uses a few columns of a wide table, or a few of its rows. Convert
    with the schema. To check that a table's columns are those of its schema, before writing it, call
    `check_schema(cols_only=True)`. It reads no cell, so it costs almost nothing. `check_schema()` with
    no argument also checks every cell against its dtype.
-6. `silent_error` matters only when `cols` names columns, as for a column only some versions of a file
+6. A column already converted is not converted again. The Daf keeps the last known conversion state
+   of each column in `cur_dtypes`: str for each column a reader of text read, and the type of each
+   column `apply_dtypes()` converted. So a cached table can serve many readers, each converting only its
+   own columns, and a column one converted costs the next nothing. A SqlDaf keeps the same record with
+   its table, and `to_daf()` passes it on. Adding rows or writing cells does not change the record.
+   When new cells need converting, pass `reconvert=True`, or set `cur_dtypes` to None.
+7. `silent_error` matters only when `cols` names columns, as for a column only some versions of a file
    have. A named column that does not exist is then left out, and one with no dtype gets `default_type`.
 
 A selection of a Daf shares its rows with the table, so converting the selection converts those rows

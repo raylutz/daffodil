@@ -30,6 +30,8 @@ Column dtypes and schema support.
     options:
       heading: "attach_schema"
 
+::: daffodil.daf.Daf.cur_dtypes
+
 ::: daffodil.lib.daf_schema._check_schema
     options:
       heading: "check_schema"

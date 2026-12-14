@@ -2339,3 +2339,73 @@ def test_register_daf_namespace_raises_for_a_name_in_use(name):
 def test_register_daf_namespace_raises_for_a_name_that_is_not_a_public_identifier(name):
     with pytest.raises(ValueError, match='public identifier'):
         register_daf_namespace(name)
+
+
+# ---- cur_dtypes: the last known conversion state, and apply_dtypes() skipping what is already converted
+
+def _cur_daf() -> Daf:
+    daf = Daf.from_csv_buff('id,qty,price\na1,3,1.5\nb2,10,4.0\n')
+    daf.dtypes = {'id': str, 'qty': int, 'price': float}
+    return daf
+
+
+def test_cur_dtypes_readers_of_text_record_str():
+    assert _cur_daf().cur_dtypes == {'id': str, 'qty': str, 'price': str}
+    assert Daf.from_md('| a | b |\n| -: | -: |\n| 1 | 2 |\n').cur_dtypes == {'a': str, 'b': str}
+    assert Daf(cols=['a'], lol=[[1]]).cur_dtypes is None
+
+
+def test_cur_dtypes_skips_a_column_already_converted():
+    """ A cell put back as text after its column was converted is not converted again: the column is skipped. """
+    daf = _cur_daf().apply_dtypes(cols=['qty'])
+    assert daf.cur_dtypes['qty'] is int and daf.lol[0][1] == 3
+    daf.lol[0][1] = '3'
+    daf.apply_dtypes(cols=['qty'])
+    assert daf.lol[0][1] == '3'
+    daf.apply_dtypes(cols=['qty'], reconvert=True)
+    assert daf.lol[0][1] == 3
+
+
+def test_cur_dtypes_another_type_or_none_converts_again():
+    daf = _cur_daf().apply_dtypes(cols=['qty'])
+    daf.apply_dtypes(dtypes={'qty': float}, cols=['qty'])
+    assert daf.lol[0][1] == 3.0 and daf.cur_dtypes['qty'] is float
+    daf.lol[0][1] = '5'
+    daf.cur_dtypes = None
+    daf.apply_dtypes(dtypes={'qty': float}, cols=['qty'])
+    assert daf.lol[0][1] == 5.0 and daf.cur_dtypes == {'qty': float}
+
+
+def test_cur_dtypes_unknown_text_column_under_from_str_is_not_recorded():
+    daf = Daf(cols=['n'], lol=[[5]], dtypes={'n': str})
+    daf.apply_dtypes()
+    assert daf.cur_dtypes == {} and daf.lol == [[5]]
+    daf.apply_dtypes(from_str=False)
+    assert daf.lol == [['5']] and daf.cur_dtypes == {'n': str}
+
+
+def test_cur_dtypes_follows_renames_drops_inserts_and_set_cols():
+    daf = _cur_daf().apply_dtypes(cols=['qty'])
+    daf.rename_cols({'qty': 'n'})
+    assert daf.cur_dtypes == {'id': str, 'n': int, 'price': str}
+    daf.drop_cols(['price'])
+    assert daf.cur_dtypes == {'id': str, 'n': int}
+    daf.insert_col('price', ['9.5', '1.0'])
+    assert 'price' not in daf.cur_dtypes
+    daf.set_cols(['a', 'b', 'c'])
+    assert daf.cur_dtypes is None
+
+
+def test_cur_dtypes_carried_by_copy_and_selections():
+    daf = _cur_daf().apply_dtypes(cols=['qty'])
+    assert daf.copy().cur_dtypes == daf.cur_dtypes
+    assert daf.copy('editable').cur_dtypes == daf.cur_dtypes
+    assert daf[0:1].cur_dtypes == daf.cur_dtypes
+    assert daf[:, ['qty']].cur_dtypes == {'qty': int}
+    assert daf.select_where(lambda row: row['qty'] > 5).cur_dtypes == daf.cur_dtypes
+
+
+def test_cur_dtypes_adding_rows_does_not_change_it():
+    daf = _cur_daf().apply_dtypes(cols=['qty'])
+    daf.append(['c3', '7', '2.5'])
+    assert daf.cur_dtypes['qty'] is int

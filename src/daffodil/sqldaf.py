@@ -418,11 +418,43 @@ def _meta_write(conn: sqlite3.Connection, name: str, keyfield: str, dtypes: T_dt
         raise NotImplementedError(f"SqlDaf: the dtypes of the columns {unknown_ls} cannot be recorded yet. "
                                   f"Only {list(DTYPE_BY_NAME)}.")
     conn.execute(f'CREATE TABLE IF NOT EXISTS {schema}.{quote_name(META_TABLE)} '
-                 f'(name TEXT PRIMARY KEY, keyfield TEXT, dtypes TEXT, made TEXT)')
+                 f'(name TEXT PRIMARY KEY, keyfield TEXT, dtypes TEXT, made TEXT, cur_dtypes TEXT)')
     conn.execute(f"INSERT INTO {schema}.{quote_name(META_TABLE)} (name, keyfield, dtypes, made) "
                  f"VALUES (?, ?, ?, datetime('now')) "
                  f"ON CONFLICT (name) DO UPDATE SET keyfield = excluded.keyfield, dtypes = excluded.dtypes",
                  (name, keyfield, json.dumps({col: dtype.__name__ for col, dtype in dtypes.items()})))
+
+
+# ---- the last known conversion state of each column, kept in the metadata record ----
+# A file made before cur_dtypes existed has no such column. It is added the first time a state is written,
+# and a table without one reads as unknown.
+
+def _meta_has_cur(conn: sqlite3.Connection, schema: str = 'main') -> bool:
+    """ True if the metadata table of `schema` has the column cur_dtypes. Internal use. """
+    return any(info_t[1] == 'cur_dtypes'
+               for info_t in conn.execute(f'PRAGMA {schema}.table_info({quote_name(META_TABLE)})').fetchall())
+
+
+def _meta_read_cur(conn: sqlite3.Connection, name: str, schema: str = 'main') -> T_dtype_dict | None:
+    """ The last known conversion state recorded for a table, or None if it is not known. Internal use. """
+    if not _table_exists_on(conn, META_TABLE, schema) or not _meta_has_cur(conn, schema):
+        return None
+    found_t: Tuple[Any, ...] | None = conn.execute(
+            f'SELECT cur_dtypes FROM {schema}.{quote_name(META_TABLE)} WHERE name = ?', (name,)).fetchone()
+    if found_t is None or not found_t[0]:
+        return None
+    names_ds: Dict[str, str] = json.loads(found_t[0])
+    return {col: DTYPE_BY_NAME[type_name] for col, type_name in names_ds.items() if type_name in DTYPE_BY_NAME}
+
+
+def _meta_write_cur(conn: sqlite3.Connection, name: str, cur_dtypes: T_dtype_dict | None, schema: str = 'main') -> None:
+    """ Record the last known conversion state of a table that has a metadata record. Run it in the same transaction as the change. Internal use. """
+    if not _table_exists_on(conn, META_TABLE, schema):
+        return
+    if not _meta_has_cur(conn, schema):
+        conn.execute(f'ALTER TABLE {schema}.{quote_name(META_TABLE)} ADD COLUMN cur_dtypes TEXT')
+    cur_text: str | None = None if cur_dtypes is None else json.dumps({col: dtype.__name__ for col, dtype in cur_dtypes.items()})
+    conn.execute(f'UPDATE {schema}.{quote_name(META_TABLE)} SET cur_dtypes = ? WHERE name = ?', (cur_text, name))
 
 
 @contextlib.contextmanager
@@ -841,6 +873,7 @@ class SqlDaf(Daf):
         self.has_rid:   bool            = RID_COL in all_cols
         self.hd:        T_di            = {col: idx for idx, col in enumerate(cols)}
         self.dtypes:    T_dtype_dict    = dict(dtypes) if dtypes else {}
+        self.cur_dtypes: T_dtype_dict | None = _meta_read_cur(conn, name) if use_meta else None
         self.is_temp:   bool            = is_temp
 
         # A parent has no parent. A child has its parent, and either the query that finds its
@@ -880,6 +913,7 @@ class SqlDaf(Daf):
         sel_sdaf.has_rid        = False
         sel_sdaf.hd             = dict(parent_sdaf.hd)
         sel_sdaf.dtypes         = dict(parent_sdaf.dtypes)
+        sel_sdaf.cur_dtypes     = None if parent_sdaf.cur_dtypes is None else dict(parent_sdaf.cur_dtypes)
         sel_sdaf.is_temp        = True
         sel_sdaf.parent_sdaf    = root_sdaf
         sel_sdaf.pending_sql    = pending_sql
@@ -1087,7 +1121,11 @@ class SqlDaf(Daf):
                         yield [(NULL if val == '' else val) if converter is None else converter(val)
                                for val, converter in zip(row_ls, converters_l)]
 
-        return cls(name, cols=cols, lol=rows(), keyfield=keyfield, db_path=db_path, dtypes=dtypes_d or None)
+        csv_sdaf: SqlDaf = cls(name, cols=cols, lol=rows(), keyfield=keyfield, db_path=db_path, dtypes=dtypes_d or None)
+        # The last known state: each converted column has its dtype, and every other one is text.
+        csv_sdaf._set_cur_dtypes({col: (dtypes_d[col] if converter is not None else str)
+                                  for col, converter in zip(cols, converters_l)})
+        return csv_sdaf
 
 
     @classmethod
@@ -1146,7 +1184,12 @@ class SqlDaf(Daf):
         """
         keyfield = keyfield or (data_daf.keyfield if isinstance(data_daf.keyfield, str) else '')
         dtypes: T_dtype_dict | None = data_daf.dtypes if isinstance(data_daf.dtypes, dict) and data_daf.dtypes else None
-        return cls(name, cols=data_daf.columns(), lol=data_daf.lol, keyfield=keyfield, dtypes=dtypes, db_path=db_path)
+        new_sdaf: SqlDaf = cls(name, cols=data_daf.columns(), lol=data_daf.lol, keyfield=keyfield, dtypes=dtypes, db_path=db_path)
+        if data_daf.cur_dtypes is not None:
+            # A dict or list cell is stored as its text, so its column is text in the table.
+            new_sdaf._set_cur_dtypes({col: (str if dtype in (dict, list) else dtype)
+                                      for col, dtype in data_daf.cur_dtypes.items() if col in new_sdaf.hd})
+        return new_sdaf
 
 
     @classmethod
@@ -1412,6 +1455,14 @@ class SqlDaf(Daf):
     # ---- text, as a Daf shows it ----
 
     summary_tag: str = 'sdaf'
+    cur_dtypes: T_dtype_dict | None = None
+    """
+    The last known conversion state of each column, as for a Daf. It is kept with the table's metadata,
+    so a table opened again still knows it. `from_csv()` sets it, str for each text column and the dtype
+    of each column it converted. `from_daf()` takes the Daf's, with a dict or list column as str, since
+    its cells are stored as text. `apply_dtypes()` skips a column already converted, and records each one
+    it converts. `to_daf()` passes it on, so a Daf of a converted table needs no conversion.
+    """
     """ The word after %% in the summary line, so a printout shows it came from a SqlDaf. """
 
     md_max_rows: int = 10
@@ -3465,10 +3516,18 @@ class SqlDaf(Daf):
         return self
 
 
+    def _set_cur_dtypes(self, cur_dtypes: T_dtype_dict | None) -> None:
+        """ Set the last known conversion state, and record it with the table's metadata. Internal use. """
+        self.cur_dtypes = cur_dtypes
+        with self.transaction():
+            self._meta_update()
+
+
     def _meta_update(self) -> None:
         """ Change the metadata record of this table, if it is a permanent parent with one. Internal use. """
         if self.parent_sdaf is None and not self.is_temp and self.is_resolved and _meta_read(self.conn, self.name) is not None:
             _meta_write(self.conn, self.name, self.keyfield, self.dtypes)
+            _meta_write_cur(self.conn, self.name, self.cur_dtypes)
 
 
     def key_index_name(self) -> str:
@@ -3563,6 +3622,7 @@ class SqlDaf(Daf):
             cols:           str | T_ls | None = None,       # convert only these columns.
             from_str:       bool = True,                    # if True, the cells are text, so str columns are not converted.
             silent_error:   bool = False,                   # if True, a column with no dtype stays as it is.
+            reconvert:      bool = False,                   # if True, convert even the columns already converted.
             ) -> 'SqlDaf':
         r"""
         Convert the columns to their dtypes, in place, in the database.
@@ -3589,6 +3649,8 @@ class SqlDaf(Daf):
 
         Convert a SqlDaf's columns to their types once, when the table is loaded. Its cells then hold
         their types in the database, so a Daf from `to_daf()`, or a selection of it, needs no conversion.
+        A column already converted is skipped, by the table's [`cur_dtypes`][daffodil.sqldaf.SqlDaf.cur_dtypes],
+        which is kept with its metadata. `to_daf()` passes that on, so the Daf skips those columns too.
 
         Conversion does not check that every value got the requested type. A converted column
         can still hold some text.
@@ -3611,6 +3673,7 @@ class SqlDaf(Daf):
             cols: Convert only these columns, or this one column. None or [] for the columns the dtypes name that the table has.
             from_str: If True, the cells are text, so str columns are not converted.
             silent_error: If True, a named column that does not exist, or that has no dtype, is left as it is.
+            reconvert: If True, convert even the columns whose last known state is already the type wanted.
 
         Returns:
             This SqlDaf, whose table has been changed.
@@ -3706,7 +3769,11 @@ class SqlDaf(Daf):
         convert_dtypes: Dict[str, Any] = {col: source_dtypes[col] for col in cols_ls
                                           if col in source_dtypes
                                           and (source_dtypes[col] not in TEXT_DTYPES or source_dtypes[col] is str and not from_str)}
+        # A column whose last known state is already the type wanted is not converted again.
+        if not reconvert and self.cur_dtypes is not None:
+            convert_dtypes = {col: dtype for col, dtype in convert_dtypes.items() if self.cur_dtypes.get(col) is not dtype}
         unstorable_ls: T_ls = [col for col, dtype in convert_dtypes.items() if dtype not in STORABLE_DTYPES]
+
         if unstorable_ls:
             raise NotImplementedError(f"apply_dtypes() cannot store {[convert_dtypes[col] for col in unstorable_ls]} "
                                        f"for the columns {unstorable_ls} yet. Only int, float, bool, str, dict and list.")
@@ -3730,6 +3797,7 @@ class SqlDaf(Daf):
         with self.transaction():
             self.conn.execute(f'UPDATE {quote_name(self.name)} SET {", ".join(set_ls)}')
             self.dtypes = merged_dtypes
+            self.cur_dtypes = {**(self.cur_dtypes or {}), **convert_dtypes}
             self._meta_update()
         return self
 
@@ -4004,6 +4072,7 @@ for _group_module in (sqldaf_read, sqldaf_select, sqldaf_modify, sqldaf_apply):
 # Daf methods that work unchanged on a SqlDaf, because they read only hd or keyfield.
 SAFE_INHERITED_SET = {
     'columns',
+    '_cur_dtypes_of',
     }
 
 # Python internals that a class needs, never blocked.
