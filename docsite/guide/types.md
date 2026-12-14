@@ -95,6 +95,33 @@ A CSV file gives text. [`apply_dtypes()`][daffodil.daf_dtypes._apply_dtypes] con
 Load the file as text, then call `apply_dtypes()` for the columns you need. [`from_csv()`][daffodil.daf_convert._from_csv] and
 [`from_csv_buff()`][daffodil.daf_convert._from_csv_buff] still take `dtypes=`, and convert as they load, but that is deprecated.
 
+### Converting only what a reader uses
+
+A reader often uses a few columns of a wide table, or a few of its rows. Converting costs about
+0.04 s for each column of 200,000 rows, so convert only what the code works with as numbers or lists.
+
+1. Select the rows first, then convert the selection.
+2. Name in `cols` the columns the code uses as other than text.
+3. `cols` also checks that each named column exists, and raises `KeyError` for one that does not,
+   whatever `silent_error` says. Name the text columns the reader needs too: with `from_str`, the
+   default, a `str` column is checked and not converted.
+4. A column the dtypes do not name, such as one that newer code added to the file, is left alone.
+   Only a call without `cols` needs a dtype for every column.
+
+A selection of a Daf shares its rows with the table, so converting the selection converts those rows
+in the table too. A Daf from `SqlDaf.to_daf()` has rows of its own.
+
+```pycon
+>>> # A table whose schema is older than its file: it lacks qr_x and batch_seq.
+>>> bif = Daf.from_csv_buff('ballot_id,image_h,image_w,qr_x,batch_seq\nb1,2200,1700,12,3\nb2,2210,1700,,4\n', keyfield='ballot_id')
+>>> bif.dtypes = {'ballot_id': str, 'image_h': int, 'image_w': int}
+>>> print(bif[['b2']].copy('editable').apply_dtypes(cols=['ballot_id', 'image_h']).to_md(show=['dtypes', 'quotes']))
+| ballot_id: str | image_h: int | image_w: int (str) | qr_x | batch_seq |
+| -------------: | -----------: | -----------------: | ---: | --------: |
+|           'b2' |         2210 |             '1700' |   '' |       '4' |
+<BLANKLINE>
+```
+
 ## bool columns
 
 In daffodil a boolean is the int 0 or 1, never the word True or False. The page

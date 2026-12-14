@@ -129,6 +129,24 @@ def _apply_dtypes(self: 'Daf', *,
     of the Daf. Without `cols`, every column of the Daf is converted, and each one
     needs a dtype.
 
+    ### Reading only part of a table
+
+    A reader often uses a few columns of a wide table, or a few rows. Converting costs time, so
+    convert only what the code works with, as numbers or lists:
+
+    1. Select the rows first, then convert the selection. A table read from text stays text.
+    2. Convert only the columns the code uses as other than text. Name them in `cols`.
+    3. `cols` also checks that each named column exists. A missing one raises `KeyError`, whatever
+       `silent_error` says. To check that some text columns exist, name them too. With `from_str`,
+       the default, a `str` column is checked and not converted.
+    4. The types come from the `dtypes` of the Daf, as a schema sets them, or from the argument.
+       A column of the Daf that the dtypes do not name, such as one added by newer code, is not an
+       error when `cols` is given. It is left as it is.
+
+    So a reader of a 200 column table that adds up one column converts that one, as
+    `apply_dtypes(cols=['qty'])`. A selection of a Daf shares its rows with the table, so converting
+    the selection converts those rows in the table too. A Daf from `SqlDaf.to_daf()` has rows of its own.
+
     The `dtypes` argument is a dict that maps a column name to a type, or one type
     for all columns. It may hold more columns than the Daf. Without `cols`, it
     replaces the `dtypes` of the Daf. With `cols`, it only supplies the types of
@@ -181,7 +199,7 @@ def _apply_dtypes(self: 'Daf', *,
 
     Args:
         dtypes: Maps column names to types, or a single type for all columns.
-        cols: The columns to convert, or one column name. Others are left alone.
+        cols: The columns to convert, or one column name. Each must exist. Others are left alone.
         unflatten: If True, read list and dict columns from their text.
         from_str: If True, the cells are text, so `str` columns are not converted.
         default_type: The type to use for a column that has no dtype.
@@ -403,6 +421,44 @@ def _apply_dtypes(self: 'Daf', *,
         | ------: | -------: |
         |     '1' |        3 |
         <BLANKLINE>
+
+        Read only part of a wide table. Its schema is older, and lacks two columns that newer code added:
+
+        >>> bif = Daf.from_csv_buff('ballot_id,image_h,image_w,qr_x,batch_seq\nb1,2200,1700,12,3\nb2,2210,1700,,4\n', keyfield='ballot_id')
+        >>> bif.dtypes = {'ballot_id': str, 'image_h': int, 'image_w': int}
+        >>> bif
+        <BLANKLINE>
+        | ballot_id | image_h | image_w | qr_x | batch_seq |
+        | --------: | ------: | ------: | ---: | --------: |
+        |        b1 |    2200 |    1700 |   12 |         3 |
+        |        b2 |    2210 |    1700 |      |         4 |
+        <BLANKLINE>
+        %% daf rows=2; cols=5; keyfield='ballot_id'; name=''
+        <BLANKLINE>
+
+        Without `cols`, every column needs a dtype, so the two new ones raise:
+
+        >>> bif.apply_dtypes()
+        Traceback (most recent call last):
+        ...
+        ValueError: dtypes mismatch. check the schema:...
+
+        Name the columns the reader uses. The text id is checked and left as text, the sizes are
+        converted, and the new columns are left alone:
+
+        >>> print(bif.apply_dtypes(cols=['ballot_id', 'image_h', 'image_w']).to_md(show=['dtypes', 'quotes']))
+        | ballot_id: str | image_h: int | image_w: int | qr_x | batch_seq |
+        | -------------: | -----------: | -----------: | ---: | --------: |
+        |           'b1' |         2200 |         1700 | '12' |       '3' |
+        |           'b2' |         2210 |         1700 |   '' |       '4' |
+        <BLANKLINE>
+
+        A named column that does not exist raises, even with `silent_error=True`:
+
+        >>> bif.apply_dtypes(cols=['ballot_id', 'image_dpi'], silent_error=True)
+        Traceback (most recent call last):
+        ...
+        KeyError: "apply_dtypes(): cols names ['image_dpi'], which are not columns of this Daf. ..."
     """
 
     """ convert columns of daf array to the datatypes specified in self.dtypes or in passed parameter.

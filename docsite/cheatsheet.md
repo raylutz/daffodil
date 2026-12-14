@@ -166,10 +166,11 @@ With `fast=True`, a KeyedList must come from `default_record(astype=KeyedList)` 
 
 ## Types
 
-|                         Code                          |                    What it does                     |
-| :---------------------------------------------------- | :-------------------------------------------------- |
-| `daf.apply_dtypes(dtypes=types)`                      | convert text to types, in place; names every column |
-| `daf.apply_dtypes(dtypes={'qty': int}, cols=['qty'])` | convert only some columns                           |
+|                         Code                          |                                            What it does                                             |
+| :---------------------------------------------------- | :-------------------------------------------------------------------------------------------------- |
+| `daf.apply_dtypes(dtypes=types)`                      | convert text to types, in place; names every column                                                 |
+| `daf.apply_dtypes(dtypes={'qty': int}, cols=['qty'])` | convert only some columns                                                                           |
+| `daf.apply_dtypes(cols=['id', 'qty'])`                | convert only the columns a reader uses, by the Daf's dtypes. Each must exist; others are left alone |
 
 NULL, a missing value, is `''`, the empty string. dtypes describe the columns, and do not force them. A cell can hold any Python object.
 
