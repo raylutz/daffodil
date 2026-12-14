@@ -1081,6 +1081,7 @@ def _from_ods(
     if not noheader and data_lol:
         cols = data_lol.pop(0)
     my_daf = cls(lol=data_lol, cols=cols, keyfield=keyfield, dtypes=dtypes, name=name)
+    my_daf.cur_dtypes = {col: str for col in my_daf.hd}      # every cell is text.
     my_daf.apply_dtypes(unflatten=unflatten)
     return my_daf
 
@@ -1388,6 +1389,7 @@ def _from_csv_buff(
 
     # following invalidates kd for lazy rebuilding.
     my_daf = cls(lol=data_lol, cols=cols, keyfield=keyfield, dtypes=dtypes, name=name)
+    my_daf.cur_dtypes = {col: str for col in my_daf.hd}      # every cell is text, as CSV gives it.
 
     # the following will act nicely if there is no dtypes defined.
     my_daf.apply_dtypes(unflatten=unflatten)

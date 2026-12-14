@@ -676,6 +676,7 @@ def _from_md(cls: type[Daf], md_str: str) -> 'Daf': # -> "Daf":
     )
     if dtypes_d and not schema:
         new_daf.dtypes = {col: dtypes_d.get(col, str) for col in colnames_ls}
+    new_daf.cur_dtypes = {col: str for col in new_daf.hd}    # every cell is text.
 
     # ---- Attach parsing metadata ----
 

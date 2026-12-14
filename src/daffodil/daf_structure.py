@@ -270,6 +270,8 @@ def _rename_cols(self: 'Daf', from_to_dict: T_ds) -> 'Daf':
     self.hd         = {new_col: idx for idx, new_col in enumerate(old_to_new.values())}
     if self.dtypes:
         self.dtypes = {from_to_dict.get(col, col):typ for col, typ in self.dtypes.items()}
+    if self.cur_dtypes is not None:
+        self.cur_dtypes = {from_to_dict.get(col, col): typ for col, typ in self.cur_dtypes.items()}
     self._remap_keyfield(old_to_new)
 
     return self
@@ -397,5 +399,6 @@ def _set_cols(self: 'Daf', new_cols: T_ls | None = None, sanitize_cols: bool=Tru
     # convert dtypes dict to use the new names.
     if self.dtypes:
         self.dtypes = dict(zip(new_cols, self.dtypes.values()))
+    self.cur_dtypes = None                      # names given by position: the last known state is no longer known.
 
     return self

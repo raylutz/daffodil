@@ -104,6 +104,7 @@ def _apply_dtypes(self: 'Daf', *,
         from_str:       bool=True,
         default_type:   Type=str,
         silent_error:   bool=False,
+        reconvert:      bool=False,
         ) -> 'Daf':
     r"""
     Convert the columns to their dtypes, in place.
@@ -506,7 +507,7 @@ def _apply_dtypes(self: 'Daf', *,
         """
 
     if cols is not None:
-        return self._apply_dtypes_to_cols(cols, dtypes, unflatten, from_str, default_type, silent_error)
+        return self._apply_dtypes_to_cols(cols, dtypes, unflatten, from_str, default_type, silent_error, reconvert)
 
     # No cols means the columns the dtypes name, as cols=[] does. Given dtypes replace those of the Daf.
     if dtypes:
@@ -519,7 +520,7 @@ def _apply_dtypes(self: 'Daf', *,
     if not self.hd and self.dtypes and isinstance(self.dtypes, dict):
         self._cols_to_hd(self.dtypes.keys())
 
-    return self._apply_dtypes_to_cols([], None, unflatten, from_str, default_type, silent_error)
+    return self._apply_dtypes_to_cols([], None, unflatten, from_str, default_type, silent_error, reconvert)
 
 
 def _apply_dtypes_to_cols(self: 'Daf',
@@ -529,6 +530,7 @@ def _apply_dtypes_to_cols(self: 'Daf',
         from_str:       bool,
         default_type:   Type,
         silent_error:   bool,
+        reconvert:      bool = False,
         ) -> 'Daf':
     """
     Convert only the named columns, for `apply_dtypes()`. Internal use.
@@ -595,18 +597,27 @@ def _apply_dtypes_to_cols(self: 'Daf',
     if not self.lol or not self.lol[0]:
         return self
 
+    # ---- Convert each column, unless its last known state is already the type wanted.
+    # A column with no known state, or with reconvert, is converted. Its new state is recorded.
+    known_d: Dict[str, Any] = {} if reconvert or self.cur_dtypes is None else self.cur_dtypes
+    new_cur_d: Dict[str, Any] = dict(self.cur_dtypes) if self.cur_dtypes is not None else {}
     for col, desired_type in type_of_col.items():
-        if (    desired_type is str and from_str or
-                desired_type in [list, dict] and not unflatten
-            ):
+        known_type: Any = known_d.get(col)
+        if known_type is desired_type:
             continue
+        if desired_type in [list, dict] and not unflatten:
+            continue                                # left as its text.
+        if desired_type is str and from_str and known_type is None:
+            continue                                # taken to be text already, but not known, so not recorded.
 
         icol = self.hd[col]
         convert = daf_utils.get_converter(desired_type)     # look up the conversion once for the column.
         for row_la in self.lol:
             row_la[icol] = convert(row_la[icol])
         self._invalidate_kd_if_key([icol])          # a key such as '1' may now be 1.
+        new_cur_d[col] = desired_type
 
+    self.cur_dtypes = new_cur_d
     return self
 
 

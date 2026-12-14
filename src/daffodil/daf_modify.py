@@ -1297,6 +1297,7 @@ def _drop_cols(self: 'Daf', exclude_cols: T_ls | None = None) -> 'Daf':
         kept_cols = {old_cols[idx] for idx in keep_idxs_li}
         new_dtypes = {col: typ for col, typ in self.dtypes.items() if col in kept_cols}
         self.dtypes = new_dtypes
+    self.cur_dtypes = self._cur_dtypes_of(new_cols)
 
     # a keyfield that lost a column can no longer find its rows, so clear it, as the other
     # methods that remove a key column do.

@@ -361,6 +361,7 @@ class Daf:
         self.name           = name              # str - arbitrary name for this daffodil array
         self.schema         = schema            # Optional schema class of schema daf used to define columns and defaults.
         self.dtypes         = dtypes            # col types used for conversion from csv str values.
+        self.cur_dtypes: T_dtype_dict | None = None     # the last known conversion state of each column. None: unknown.
 
         if keyfield is None:                    # not specified
             # if schema is not None:
@@ -1480,6 +1481,8 @@ class Daf:
 
         if bits & self.COPY_DTYPES and isinstance(self.dtypes, dict):
             new_daf.dtypes = dict(self.dtypes)
+        if bits & self.COPY_DTYPES and self.cur_dtypes is not None:
+            new_daf.cur_dtypes = dict(self.cur_dtypes)
 
         if bits & self.COPY_KD:
             if isinstance(self.keyfield, list):
@@ -2209,6 +2212,13 @@ class Daf:
     #===========================
     # initializers
 
+    def _cur_dtypes_of(self, cols: Iterable[Any]) -> 'T_dtype_dict | None':
+        """ The last known conversion state of these columns, for a new Daf that holds them. None if unknown. Internal use. """
+        if self.cur_dtypes is None:
+            return None
+        return {col: self.cur_dtypes[col] for col in cols if col in self.cur_dtypes}
+
+
     def _align_with_columns(self, columns_changed: bool=False) -> None:
         """
         Make the attributes that are tied to the columns agree with the columns, in place.
@@ -2232,6 +2242,8 @@ class Daf:
 
         if isinstance(self.dtypes, dict) and not self.dtypes.keys() <= hd.keys():
             self.dtypes = {col: typ for col, typ in self.dtypes.items() if col in hd}
+        if self.cur_dtypes is not None and not self.cur_dtypes.keys() <= hd.keys():
+            self.cur_dtypes = {col: typ for col, typ in self.cur_dtypes.items() if col in hd}
 
         if columns_changed:
             if self.keyfield:

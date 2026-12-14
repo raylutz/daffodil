@@ -1156,6 +1156,7 @@ def _select_icols(self: 'Daf', icols: slice | int | T_li | range | T_lor | None,
                     keyfield=new_keyfield,
                     dtypes=new_dtypes,
                     )
+    new_daf.cur_dtypes = self._cur_dtypes_of(new_daf.hd)
 
     return new_daf
 
@@ -1851,6 +1852,7 @@ def _select_by_dict(
 
     # following invalidates kd for future lazy rebuild.
     daf = Daf(cols=self.columns(), lol=result_lol, keyfield=new_keyfield, dtypes=self.dtypes)
+    daf.cur_dtypes = self._cur_dtypes_of(daf.hd)
 
     return daf
 
@@ -2106,6 +2108,7 @@ def _select_where(self: 'Daf', where: Callable, indirect_col: str | None = None)
                 result_lol.append(row_kl.values())
 
     daf = Daf(cols=self.columns(), lol=result_lol, keyfield=self.keyfield, dtypes=self.dtypes)
+    daf.cur_dtypes = self._cur_dtypes_of(daf.hd)
 
     return daf
 
@@ -2270,6 +2273,8 @@ def _split_where(
 
     true_daf = Daf(cols=self.columns(), lol=true_lol, keyfield=self.keyfield, dtypes=self.dtypes)
     false_daf = Daf(cols=self.columns(), lol=false_lol, keyfield=self.keyfield, dtypes=self.dtypes)
+    true_daf.cur_dtypes = self._cur_dtypes_of(true_daf.hd)
+    false_daf.cur_dtypes = self._cur_dtypes_of(false_daf.hd)
 
     return true_daf, false_daf
 
@@ -2649,7 +2654,9 @@ def _select_cols(self: 'Daf',
     new_keyfield = self.keyfield \
         if self.keyfield and isinstance(self.keyfield, str) and self.keyfield in new_cols else ''
 
-    return Daf(lol=new_lol, cols=new_cols, dtypes=dtypes, keyfield=new_keyfield)
+    cols_daf: 'Daf' = Daf(lol=new_lol, cols=new_cols, dtypes=dtypes, keyfield=new_keyfield)
+    cols_daf.cur_dtypes = self._cur_dtypes_of(cols_daf.hd)
+    return cols_daf
 
 
 def _keyfield_not_a_column_message(self: 'Daf') -> str:
