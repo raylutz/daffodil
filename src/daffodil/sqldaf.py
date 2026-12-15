@@ -1480,7 +1480,7 @@ class SqlDaf(Daf):
     _select_rows         = sqldaf_read._select_rows
     to_daf               = sqldaf_read._to_daf
     _write_csv           = sqldaf_read._write_csv
-    to_csv_file          = sqldaf_read._to_csv_file
+    to_csv_file          = sqldaf_read._to_csv_file        # type: ignore[assignment]
     to_csv_buff          = sqldaf_read._to_csv_buff  # type: ignore[assignment]
     to_dict              = sqldaf_read._to_dict
     to_list              = sqldaf_read._to_list  # type: ignore[assignment]

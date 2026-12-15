@@ -182,6 +182,47 @@ becomes a new column, after the first file's.
 Placing by name never puts a value in the wrong column. But a misspelled name, or a file of
 another kind, becomes a new column, with no error. The strict default stops both.
 
+### A large CSV read by chunk
+
+A table too large for one task can stay a CSV file, read one chunk at a time, as many Lambda
+tasks each reading their own part of a table on S3 do. The file is written in chunks of a set
+number of records, with a chunk manifest: a small Daf with one row per chunk, in chunk order.
+Row i is chunk i, so a reader takes it by position, with nothing to build. It gives the byte
+start and length of the chunk's records, their count, and with `chunk_key`, the first and last key.
+
+[`to_csv_file()`][daffodil.daf_convert._to_csv_file] with `chunk_rows` writes the manifest beside the file.
+[`from_csv_chunk()`][daffodil.daf_convert._from_csv_chunk] reads one chunk, from a path or any seekable file
+object, as smart_open gives for S3.
+
+The manifest never holds the header line. The reader takes it from the CSV itself, the bytes
+before chunk 0, so the columns always match the file. A chunk is then two small reads.
+
+```pycon
+>>> # Write a table of orders in chunks of 2 records, then read chunk 1 alone.
+>>> orders = Daf(cols=['id', 'item', 'amount'], lol=[['o1', 'pen', 34], ['o2', 'ink', 52], ['o3', 'pad', 27]])
+>>> orders_path = os.path.dirname(SqlDaf.db_path) + '/orders.csv'
+>>> orders.to_csv_file(orders_path, chunk_rows=2, chunk_key='id') == orders_path
+True
+>>> manifest = Daf.from_csv(orders_path + '.chunk_manifest.csv')
+>>> Daf.from_csv_chunk(orders_path, manifest, 1)
+<BLANKLINE>
+| id | item | amount |
+| -: | ---: | -----: |
+| o3 |  pad |     27 |
+<BLANKLINE>
+%% daf rows=1; cols=3; keyfield=''; name=''
+<BLANKLINE>
+```
+
+A name that ends in `.gz` writes the header and each chunk as gzip members of their own. Each
+byte range then decompresses alone, and the whole file still reads as one CSV. A byte range of
+an ordinary gzip file cannot be decompressed alone.
+
+[`concat_csv_files()`][daffodil.daf_convert._concat_csv_files] joins the result files of many tasks into one
+CSV, each file a chunk, and gives the manifest. With the files' etags, row 0 also keeps one hash of
+them all, so a fresh listing shows whether the joined file is current. A CSV written without a
+manifest gets one from [`index_csv_file()`][daffodil.daf_convert._index_csv_file], in one streaming pass.
+
 ## Selections
 
 Indexing and the select methods give a selection. It refers to rows of its parent table.

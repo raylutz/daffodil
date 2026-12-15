@@ -17,6 +17,7 @@ from __future__ import annotations
 import io
 import csv
 import gzip
+import hashlib
 import json
 from pathlib import Path
 
@@ -1503,6 +1504,8 @@ def _to_csv_file(
         file_path:          str | Path = '',
         line_terminator:    str | None = None,
         include_header:     bool=True,
+        chunk_rows:         int=0,              # if more than 0, write in chunks of this many records, with a chunk manifest beside.
+        chunk_key:          str='',             # with chunk_rows, a column whose first and last value each chunk records.
         #append_if_exists:   bool=False,
         ) -> str:
     r"""
@@ -1515,10 +1518,16 @@ def _to_csv_file(
     Each cell is written as text, so lists and dicts are written in their `str()`
     form. A NULL cell is written as nothing. The default line ending is `\r\n`.
 
+    With `chunk_rows`, the file is written in chunks of that many records, and its chunk manifest
+    is saved beside it, under the same name with `.chunk_manifest.csv` added. A reader then takes
+    one chunk with `from_csv_chunk()`. See `to_csv_chunks()`. The header is always written.
+
     Args:
         file_path: Where to write the file.
         line_terminator: The line ending. If None, `\r\n` is used.
         include_header: If True, write the column names first.
+        chunk_rows: If more than 0, write in chunks of this many records, with a chunk manifest beside the file.
+        chunk_key: With `chunk_rows`, a column whose first and last value in each chunk the manifest records.
 
     Returns:
         The path that was written.
@@ -1565,9 +1574,42 @@ def _to_csv_file(
         <BLANKLINE>
         %% daf rows=1; cols=2; keyfield=''; name=''
         <BLANKLINE>
+
+        Write in chunks of 2 records, with the chunk manifest beside the file, then read chunk 1:
+
+        >>> chunked_path = os.path.join(tempfile.mkdtemp(), 'stock.csv')
+        >>> stock = Daf(cols=['id', 'qty'], lol=[['a1', 3], ['b2', 10], ['c3', 7]])
+        >>> stock.to_csv_file(chunked_path, chunk_rows=2, chunk_key='id') == chunked_path
+        True
+        >>> manifest = Daf.from_csv(chunked_path + '.chunk_manifest.csv')
+        >>> manifest
+        <BLANKLINE>
+        | start | length | rows | first_key | last_key |
+        | ----: | -----: | ---: | --------: | -------: |
+        |     8 |     13 |    2 |        a1 |       b2 |
+        |    21 |      6 |    1 |        c3 |       c3 |
+        <BLANKLINE>
+        %% daf rows=2; cols=5; keyfield=''; name=''
+        <BLANKLINE>
+        >>> Daf.from_csv_chunk(chunked_path, manifest, 1)
+        <BLANKLINE>
+        | id | qty |
+        | -: | --: |
+        | c3 |   7 |
+        <BLANKLINE>
+        %% daf rows=1; cols=2; keyfield=''; name=''
+        <BLANKLINE>
     """
     if isinstance(file_path, Path):  # Convert Path object to string
         file_path = str(file_path)
+
+    if chunk_rows:
+        chunked_f: io.BytesIO = io.BytesIO()
+        manifest_daf: 'Daf' = self.to_csv_chunks(chunked_f, chunk_rows, chunk_key=chunk_key,
+                                                 line_terminator=line_terminator, gz=file_path.endswith('.gz'))
+        daf_utils.write_buff_to_fp(chunked_f.getvalue(), file_path, fmt='.csv', rtype='binary')
+        manifest_daf.to_csv_file(file_path + CHUNK_MANIFEST_SUFFIX)
+        return file_path
 
     if file_path.endswith('.gz'):
         gz_bytes: bytes = self.to_csv_gz(line_terminator=line_terminator, include_header=include_header)
@@ -1692,6 +1734,428 @@ def _to_csv_gz(
     """
     text: str = self.to_csv_buff(line_terminator=line_terminator, include_header=include_header)
     return gzip.compress(text.encode('utf-8'), compresslevel=6, mtime=0)
+
+
+# ---- Chunked CSV, read one chunk at a time through a chunk manifest
+# A chunk manifest is a Daf with no keyfield, one row per chunk, in chunk order. Row i is chunk i,
+# so a reader takes it by position, with nothing to build. Its columns:
+#     start, length         the byte range of the chunk's records in the CSV.
+#     rows                  the chunk's record count.
+#     first_key, last_key   the key of its first and last record, when a key column is named.
+#     src_etag              the etag of the file the chunk came from, when the caller gives them.
+#     chunks_etag           in row 0 only, one hash of every src_etag in order.
+# The header line is never kept in the manifest. A reader takes it from the CSV itself, the bytes
+# before chunk 0, so a manifest and a CSV can never disagree about the columns.
+# In a gzipped CSV, the header and each chunk are gzip members of their own, so each byte range
+# decompresses alone, and the whole file still reads as one CSV.
+
+CHUNK_MANIFEST_SUFFIX: str = '.chunk_manifest.csv'
+
+
+def _chunks_etag_of(etags_ls: T_ls) -> str:
+    """
+    One hash of the etags of a CSV's source files, in chunk order, for a check of staleness.
+
+    A listing of the source files gives their etags without reading them. If the hash of a fresh
+    listing equals the one in row 0 of the chunk manifest, nothing has changed, and the combine
+    can be skipped. A file changed, added or removed changes the hash.
+
+    Args:
+        etags_ls: The etags of the source files, in chunk order.
+
+    Returns:
+        The hash, as hex text.
+
+    Examples:
+        The same etags in the same order give the same hash. Any change gives another:
+
+        >>> Daf.chunks_etag_of(['e1', 'e2']) == Daf.chunks_etag_of(['e1', 'e2'])
+        True
+        >>> Daf.chunks_etag_of(['e1', 'e2']) == Daf.chunks_etag_of(['e2', 'e1'])
+        False
+    """
+    return hashlib.md5('\n'.join(etags_ls).encode('utf-8')).hexdigest()
+
+
+def _csv_header_and_body(data_b: bytes) -> Tuple[bytes, bytes]:
+    """ The header line of CSV bytes, with its line end, and the records after it. The header has no quoted line break. """
+    end: int = data_b.find(b'\n')
+    if end < 0:
+        return data_b, b''
+    return data_b[:end + 1], data_b[end + 1:]
+
+
+def _chunk_facts(header_b: bytes, body_b: bytes, key_col: str) -> Tuple[int, Any, Any]:
+    """ The record count of a chunk's records, and the key of its first and last record. """
+    reader: Any = csv.reader(io.StringIO((header_b + body_b).decode('utf-8'), newline=''))
+    cols_ls: T_ls = next(reader, [])
+    key_idx: int = cols_ls.index(key_col) if key_col else -1
+    rows: int = 0
+    first_key: Any = NULL
+    last_key: Any = NULL
+    record_ls: T_ls
+    for record_ls in reader:
+        rows += 1
+        if key_idx >= 0:
+            last_key = record_ls[key_idx]
+            if rows == 1:
+                first_key = last_key
+    return rows, first_key, last_key
+
+
+def _chunk_manifest(rows_lol: List[List[Any]], key_col: str, etags_ls: T_ls | None) -> 'Daf':
+    """ A chunk manifest from its rows of start, length, rows, first_key and last_key, with the etag columns if given. """
+    cols_ls: T_ls = ['start', 'length', 'rows'] + (['first_key', 'last_key'] if key_col else [])
+    lol: List[List[Any]] = [row_la[:3] + (row_la[3:5] if key_col else []) for row_la in rows_lol]
+    if etags_ls is not None:
+        cols_ls += ['src_etag', 'chunks_etag']
+        chunks_etag: str = _chunks_etag_of(etags_ls)
+        lol = [row_la + [etag, chunks_etag if irow == 0 else NULL] for irow, (row_la, etag) in enumerate(zip(lol, etags_ls))]
+    manifest_daf: 'Daf' = Daf(cols=cols_ls, lol=lol)
+    manifest_daf.cur_dtypes = {'start': int, 'length': int, 'rows': int}
+    return manifest_daf
+
+
+def _to_csv_chunks(
+        self:               'Daf',
+        dest:               Any,                    # a writable binary file object.
+        chunk_rows:         int,                    # the records in each chunk. The last may hold fewer.
+        chunk_key:          str = '',               # a column whose first and last value each chunk records.
+        line_terminator:    str | None = None,      # the line ending. '\r\n' if None.
+        gz:                 bool = False,           # if True, the header and each chunk are gzip members of their own.
+        ) -> 'Daf':
+    r"""
+    Write the Daf as a CSV, chunk by chunk, and give its chunk manifest.
+
+    The manifest says where each chunk's records lie in the CSV, so a reader can take chunk i with
+    `from_csv_chunk()`, reading only its bytes, as a Lambda reading its part of a large table on S3
+    does. It is taken from the bytes as they are written, so nothing is measured again.
+    `to_csv_file()` with `chunk_rows` uses this, and saves the manifest beside the file.
+
+    The manifest is a Daf with no keyfield. Row i is chunk i, taken by position. It holds the byte
+    start, length and record count of each chunk, and with `chunk_key`, its first and last key. It never
+    holds the header line, which a reader takes from the CSV itself.
+
+    With `gz`, the header and each chunk are written as gzip members of their own. Each byte range
+    then decompresses alone, and the whole file still reads as one CSV with `from_csv()`.
+
+    Args:
+        dest: A writable binary file object, as `open(path, 'wb')` gives.
+        chunk_rows: The records in each chunk. The last chunk may hold fewer.
+        chunk_key: A column whose first and last value in each chunk the manifest records.
+        line_terminator: The line ending. If None, `\r\n` is used.
+        gz: If True, the header and each chunk are gzip members of their own.
+
+    Returns:
+        The chunk manifest.
+
+    Raises:
+        ValueError: `chunk_rows` is less than 1.
+        KeyError: `chunk_key` is not a column.
+
+    Examples:
+        Create a Daf of people, and write it in chunks of 2 records to an in-memory file:
+
+        >>> import io
+        >>> people = Daf(cols=['id', 'name'], lol=[['p1', 'Ana Lopez'], ['p2', 'Ben Okafor'], ['p3', 'Chen Wu']])
+        >>> csv_f = io.BytesIO()
+        >>> manifest = people.to_csv_chunks(csv_f, chunk_rows=2, chunk_key='id')
+        >>> manifest
+        <BLANKLINE>
+        | start | length | rows | first_key | last_key |
+        | ----: | -----: | ---: | --------: | -------: |
+        |     9 |     29 |    2 |        p1 |       p2 |
+        |    38 |     12 |    1 |        p3 |       p3 |
+        <BLANKLINE>
+        %% daf rows=2; cols=5; keyfield=''; name=''
+        <BLANKLINE>
+
+        Read chunk 1 back, by its byte range:
+
+        >>> Daf.from_csv_chunk(csv_f, manifest, 1)
+        <BLANKLINE>
+        | id |  name   |
+        | -: | ------: |
+        | p3 | Chen Wu |
+        <BLANKLINE>
+        %% daf rows=1; cols=2; keyfield=''; name=''
+        <BLANKLINE>
+    """
+    if chunk_rows < 1:
+        raise ValueError(f"to_csv_chunks(): chunk_rows must be at least 1, not {chunk_rows}.")
+    if chunk_key:
+        self.hd[chunk_key]                          # a name that is not a column raises KeyError.
+    terminator: str = '\r\n' if line_terminator is None else line_terminator
+    head_buff: io.StringIO = io.StringIO()
+    csv.writer(head_buff, lineterminator=terminator).writerow(self.columns())
+    head_b: bytes = head_buff.getvalue().encode('utf-8')
+    dest.write(gzip.compress(head_b, mtime=0) if gz else head_b)
+    offset: int = len(gzip.compress(head_b, mtime=0)) if gz else len(head_b)
+    key_idx: int = self.hd[chunk_key] if chunk_key else -1
+    rows_lol: List[List[Any]] = []
+    start_irow: int
+    for start_irow in range(0, len(self.lol), chunk_rows):
+        part_lol: List[Any] = self.lol[start_irow:start_irow + chunk_rows]
+        part_buff: io.StringIO = io.StringIO()
+        csv.writer(part_buff, lineterminator=terminator).writerows(part_lol)
+        part_b: bytes = part_buff.getvalue().encode('utf-8')
+        if gz:
+            part_b = gzip.compress(part_b, mtime=0)
+        dest.write(part_b)
+        keys_la: List[Any] = [part_lol[0][key_idx], part_lol[-1][key_idx]] if key_idx >= 0 else []
+        rows_lol.append([offset, len(part_b), len(part_lol)] + keys_la)
+        offset += len(part_b)
+    return _chunk_manifest(rows_lol, chunk_key, None)
+
+
+def _index_csv_file(
+        cls:            'type[Daf]',
+        source:         Any,                    # a path, or a readable binary file object.
+        chunk_rows:     int,                    # the records in each chunk. The last may hold fewer.
+        chunk_key:      str = '',               # a column whose first and last value each chunk records.
+        ) -> 'Daf':
+    r"""
+    Make the chunk manifest of a CSV file that was written without one.
+
+    It reads the file once, as a stream, and counts records rather than lines, so a line break inside
+    a quoted value stays in its record. The file is not loaded whole. The manifest is the one that
+    `to_csv_chunks()` would have given. See it for the columns.
+
+    A gzipped file cannot be indexed, since a byte range of one cannot be decompressed alone. Write it
+    in chunks from the start, with `to_csv_chunks(gz=True)`.
+
+    Args:
+        source: A path, or a readable binary file object.
+        chunk_rows: The records in each chunk. The last chunk may hold fewer.
+        chunk_key: A column whose first and last value in each chunk the manifest records.
+
+    Returns:
+        The chunk manifest.
+
+    Raises:
+        ValueError: The file is gzip, or `chunk_rows` is less than 1.
+        KeyError: `chunk_key` is not a column of the file.
+
+    Examples:
+        Write a CSV with a line break inside a quoted value, then index it in chunks of 2 records:
+
+        >>> import io
+        >>> notes = Daf(cols=['id', 'note'], lol=[['n1', 'call back'], ['n2', 'two\nlines'], ['n3', 'done']])
+        >>> csv_f = io.BytesIO(notes.to_csv_buff().encode('utf-8'))
+        >>> Daf.index_csv_file(csv_f, chunk_rows=2, chunk_key='id')
+        <BLANKLINE>
+        | start | length | rows | first_key | last_key |
+        | ----: | -----: | ---: | --------: | -------: |
+        |     9 |     30 |    2 |        n1 |       n2 |
+        |    39 |      9 |    1 |        n3 |       n3 |
+        <BLANKLINE>
+        %% daf rows=2; cols=5; keyfield=''; name=''
+        <BLANKLINE>
+    """
+    if chunk_rows < 1:
+        raise ValueError(f"index_csv_file(): chunk_rows must be at least 1, not {chunk_rows}.")
+    binary: Any = open(source, 'rb') if isinstance(source, (str, Path)) else source
+    try:
+        header_b: bytes = binary.readline()
+        if header_b[:2] == GZIP_MAGIC:
+            raise ValueError("index_csv_file(): a gzipped CSV cannot be indexed. Write it with to_csv_chunks(gz=True).")
+        cols_ls: T_ls = next(csv.reader([header_b.decode('utf-8')]), [])
+        key_idx: int = cols_ls.index(chunk_key) if chunk_key in cols_ls else -1
+        if chunk_key and key_idx < 0:
+            raise KeyError(chunk_key)
+        rows_lol: List[List[Any]] = []
+        start: int = len(header_b)
+        offset: int = start
+        rows: int = 0
+        in_quote: bool = False
+        record_b: bytes = b''
+        first_key: Any = NULL
+        last_key: Any = NULL
+        line_b: bytes
+        for line_b in iter(binary.readline, b''):
+            offset += len(line_b)
+            in_quote ^= line_b.count(b'"') % 2 == 1
+            record_b += line_b
+            if in_quote:
+                continue                            # a quoted line break: the record goes on.
+            rows += 1
+            if key_idx >= 0:
+                last_key = next(csv.reader(io.StringIO(record_b.decode('utf-8'), newline='')))[key_idx]
+                if rows == 1:
+                    first_key = last_key
+            record_b = b''
+            if rows == chunk_rows:
+                rows_lol.append([start, offset - start, rows, first_key, last_key])
+                start, rows = offset, 0
+        if rows:
+            rows_lol.append([start, offset - start, rows, first_key, last_key])
+    finally:
+        if binary is not source:
+            binary.close()
+    return _chunk_manifest(rows_lol, chunk_key, None)
+
+
+def _from_csv_chunk(
+        cls:            'type[Daf]',
+        source:         Any,                    # a path, or a readable, seekable binary file object.
+        chunk_manifest: 'Daf',                  # the chunk manifest of the CSV.
+        ichunk:         int,                    # the chunk, which is the manifest's row.
+        ) -> 'Daf':
+    r"""
+    Read one chunk of a large CSV, by its byte range in the chunk manifest.
+
+    The manifest's row `ichunk` gives the chunk's byte range. The header line is read from the CSV
+    itself, from the bytes before chunk 0, so the columns always match the file. That is two reads,
+    each of only the bytes needed. A gzipped CSV written by `to_csv_chunks(gz=True)` is read the same way.
+
+    For a file on S3, pass a seekable file object, as smart_open gives.
+
+    Args:
+        source: A path, or a readable, seekable binary file object.
+        chunk_manifest: The chunk manifest of the CSV.
+        ichunk: The chunk to read, by its position in the manifest.
+
+    Returns:
+        A Daf of the chunk's records. Every cell is text, as from `from_csv()`.
+
+    Raises:
+        IndexError: `ichunk` is not a row of the manifest.
+
+    Examples:
+        Write a Daf of people in chunks of 2 records, then read chunk 1:
+
+        >>> import io
+        >>> people = Daf(cols=['id', 'name'], lol=[['p1', 'Ana Lopez'], ['p2', 'Ben Okafor'], ['p3', 'Chen Wu']])
+        >>> csv_f = io.BytesIO()
+        >>> manifest = people.to_csv_chunks(csv_f, chunk_rows=2)
+        >>> Daf.from_csv_chunk(csv_f, manifest, 1)
+        <BLANKLINE>
+        | id |  name   |
+        | -: | ------: |
+        | p3 | Chen Wu |
+        <BLANKLINE>
+        %% daf rows=1; cols=2; keyfield=''; name=''
+        <BLANKLINE>
+    """
+    start_icol: int = chunk_manifest.hd['start']
+    length_icol: int = chunk_manifest.hd['length']
+    chunk_la: List[Any] = chunk_manifest.lol[ichunk]
+    binary: Any = open(source, 'rb') if isinstance(source, (str, Path)) else source
+    try:
+        binary.seek(0)
+        header_b: bytes = binary.read(int(chunk_manifest.lol[0][start_icol]))
+        binary.seek(int(chunk_la[start_icol]))
+        body_b: bytes = binary.read(int(chunk_la[length_icol]))
+    finally:
+        if binary is not source:
+            binary.close()
+    return cls.from_csv_buff(header_b + body_b)
+
+
+def _concat_csv_files(
+        cls:            'type[Daf]',
+        sources:        Any,                    # paths, readable binary file objects or bytes, in chunk order.
+        dest:           Any,                    # a writable binary file object.
+        chunk_key:      str = '',               # a column whose first and last value each chunk records.
+        src_etags:      T_ls | None = None,     # the etags of the sources, from the listing that found them.
+        gz:             bool = False,           # if True, the header and each chunk are gzip members of their own.
+        ) -> 'Daf':
+    r"""
+    Join CSV files into one, each file a chunk, and give the chunk manifest.
+
+    Use it to combine the result files of many tasks into one table, as each Lambda of a stage writes
+    its own file. The header is written once, from the first file. Each file must have the same header.
+    A file whose last record has no line break gets one. Each file is read, written and dropped in
+    turn, so memory holds one file at a time. The sources may be bytes, so a caller can fetch the
+    next files while this writes, and `dest` may be any writable file object, as a multipart upload to S3.
+
+    With `src_etags`, the manifest records each file's etag, and in row 0, `chunks_etag`, one hash
+    of them all in order, for a check of staleness. See `chunks_etag_of()`.
+
+    Args:
+        sources: The files, in chunk order: paths, readable binary file objects, or bytes.
+        dest: A writable binary file object.
+        chunk_key: A column whose first and last value in each chunk the manifest records.
+        src_etags: The etags of the sources, in the same order.
+        gz: If True, the header and each chunk are gzip members of their own.
+
+    Returns:
+        The chunk manifest.
+
+    Raises:
+        ValueError: A file's header differs from the first file's.
+
+    Examples:
+        Join the result files of two tasks into one CSV, with their etags:
+
+        >>> import io
+        >>> part0 = b'id,votes\r\nb1,3\r\nb2,5\r\n'
+        >>> part1 = b'id,votes\r\nb3,7'
+        >>> joined_f = io.BytesIO()
+        >>> manifest = Daf.concat_csv_files([part0, part1], joined_f, chunk_key='id', src_etags=['e0', 'e1'])
+        >>> manifest
+        <BLANKLINE>
+        | start | length | rows | first_key | last_key | src_etag |           chunks_etag            |
+        | ----: | -----: | ---: | --------: | -------: | -------: | -------------------------------: |
+        |    10 |     12 |    2 |        b1 |       b2 |       e0 | 86437ead3a5bd7c04eb94d8d605390dd |
+        |    22 |      6 |    1 |        b3 |       b3 |       e1 |                                  |
+        <BLANKLINE>
+        %% daf rows=2; cols=7; keyfield=''; name=''
+        <BLANKLINE>
+
+        The joined file reads whole as one CSV, or chunk by chunk:
+
+        >>> Daf.from_csv_buff(joined_f.getvalue())
+        <BLANKLINE>
+        | id | votes |
+        | -: | ----: |
+        | b1 |     3 |
+        | b2 |     5 |
+        | b3 |     7 |
+        <BLANKLINE>
+        %% daf rows=3; cols=2; keyfield=''; name=''
+        <BLANKLINE>
+        >>> Daf.from_csv_chunk(joined_f, manifest, 1)
+        <BLANKLINE>
+        | id | votes |
+        | -: | ----: |
+        | b3 |     7 |
+        <BLANKLINE>
+        %% daf rows=1; cols=2; keyfield=''; name=''
+        <BLANKLINE>
+    """
+    rows_lol: List[List[Any]] = []
+    header_b: bytes = b''
+    offset: int = 0
+    isource: int
+    source: Any
+    for isource, source in enumerate(sources):
+        data_b: bytes
+        if isinstance(source, (bytes, bytearray)):
+            data_b = bytes(source)
+        elif isinstance(source, (str, Path)):
+            with open(source, 'rb') as source_f:
+                data_b = source_f.read()
+        else:
+            data_b = source.read()
+        if data_b[:2] == GZIP_MAGIC:
+            data_b = gzip.decompress(data_b)
+        this_header_b, body_b = _csv_header_and_body(data_b)
+        if isource == 0:
+            header_b = this_header_b
+            head_out_b: bytes = gzip.compress(header_b, mtime=0) if gz else header_b
+            dest.write(head_out_b)
+            offset = len(head_out_b)
+        elif this_header_b.rstrip(b'\r\n') != header_b.rstrip(b'\r\n'):
+            raise ValueError(f"concat_csv_files(): the header of source {isource} differs from the first one's.")
+        if body_b and not body_b.endswith(b'\n'):
+            body_b += b'\r\n' if header_b.endswith(b'\r\n') else b'\n'
+        rows, first_key, last_key = _chunk_facts(header_b, body_b, chunk_key)
+        out_b: bytes = gzip.compress(body_b, mtime=0) if gz else body_b
+        dest.write(out_b)
+        rows_lol.append([offset, len(out_b), rows, first_key, last_key])
+        offset += len(out_b)
+    return _chunk_manifest(rows_lol, chunk_key, src_etags)
 
 
 def _to_csv_buff(

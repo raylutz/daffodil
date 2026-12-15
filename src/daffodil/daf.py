@@ -2414,6 +2414,11 @@ class Daf:
     to_csv_file      = daf_convert._to_csv_file
     to_csv_buff      = daf_convert._to_csv_buff
     to_csv_gz        = daf_convert._to_csv_gz
+    to_csv_chunks    = daf_convert._to_csv_chunks
+    index_csv_file   = classmethod(daf_convert._index_csv_file)
+    from_csv_chunk   = classmethod(daf_convert._from_csv_chunk)
+    concat_csv_files = classmethod(daf_convert._concat_csv_files)
+    chunks_etag_of   = staticmethod(daf_convert._chunks_etag_of)
     buff_to_file     = staticmethod(daf_convert._buff_to_file)
     from_directory   = classmethod(daf_convert._from_directory)
     from_numpy       = classmethod(daf_convert._from_numpy)

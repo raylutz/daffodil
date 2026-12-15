@@ -1,0 +1,56 @@
+# Chunked CSV read by a chunk manifest
+
+Started 2026-12-15 16:05 UTC. Q363. Asked by ae4_GA, by Ray's design in its Q82.
+
+## The request
+
+ae4_GA mail 2026-12-15_155835 and the handover 2026-12-15_161612.
+AuditEngine reads large CSVs by chunk in Lambdas: BIF tables, smry_lines, and a ZIP directory.
+Fulton's smry_lines is 1.4 GB in 4,613 chunks.
+Today utilities/chunktable.py builds byte ranges by loading a hunk whole, and reads with smart_open.
+The AuditEngine design note: engineering_notebook/2026-12-15_csv_chunk_sidecar_design.md in audit-engine.
+ae4_GA's prototype: utilities/csv_chunks.py at claude_ga 65b28cbc5.
+
+## Settled by Ray, 2026-12-15
+
+- The name is chunk manifest, AuditEngine's existing term. Not "sidecar".
+- A Daf with no keyfield. Row i is chunk i, taken by position. No lookup is built.
+- The manifest never holds the header. It is read from the CSV, so a manifest cannot drift from the file.
+  The header is the bytes before chunk 0, so row 0's start gives its length. Ray approved this form.
+  A header row in the manifest, first or last, was weighed and not taken: it breaks "row i is chunk i",
+  or the sum of rows, or both.
+- Each row keeps its source file's etag. Row 0 keeps chunks_etag, a hash of all in order.
+  The same chunks_etag in a fresh listing skips the combine. Otherwise the whole file is written again.
+- The combine streams from S3 to S3 as a multipart upload. That stays in AuditEngine: daffodil takes
+  any writable file object as dest, and bytes as sources so the caller can prefetch.
+
+## Built in daffodil
+
+In daf_convert.py: to_csv_chunks(), index_csv_file(), from_csv_chunk(), concat_csv_files(), chunks_etag_of(),
+and chunk_rows and chunk_key on to_csv_file(). The manifest file is <csv path>.chunk_manifest.csv.
+Columns: start, length, rows, then first_key and last_key with a key, then src_etag and chunks_etag with etags.
+
+## Gzip
+
+A byte range of an ordinary gzip stream cannot be decoded alone.
+Written as one member for the header and one per chunk, each range is a whole gzip stream,
+and the file still reads whole as one CSV, since gzip allows joined members.
+Prototype on 141,350 rows: 0.76 MB chunked gzip against 2.81 MB plain.
+index_csv_file() refuses a gzip file for this reason.
+
+## Measured, 2026-12-15, prototype on 141,350 rows with quoted line breaks
+
+- Write with offsets every 1,000 rows: 142 chunks, 0.09 s.
+- Read chunk 141: 0.4 ms.
+- index of the existing file, one streaming pass counting records: same manifest, 0.03 s.
+
+## Notes
+
+- A quoted CRLF in a value reads back as LF, as from_csv_buff() does for a whole file.
+- The index counts quotes per line, so a record with a quoted line break joins its lines. Escaped quotes come in pairs.
+
+## Open
+
+- The AuditEngine integration, written by daffodil and sent to ae4_GA as patches: the parse pass combine,
+  smry_lines' manifest in chunk order, the staleness check in pipeline_status, the ZIP directory cache,
+  and later the BIF tables.

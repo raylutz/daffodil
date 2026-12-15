@@ -92,6 +92,26 @@ Creating a Daf from other data and files, and converting it back out.
     options:
       heading: "to_csv_gz"
 
+::: daffodil.daf_convert._to_csv_chunks
+    options:
+      heading: "to_csv_chunks"
+
+::: daffodil.daf_convert._from_csv_chunk
+    options:
+      heading: "from_csv_chunk"
+
+::: daffodil.daf_convert._index_csv_file
+    options:
+      heading: "index_csv_file"
+
+::: daffodil.daf_convert._concat_csv_files
+    options:
+      heading: "concat_csv_files"
+
+::: daffodil.daf_convert._chunks_etag_of
+    options:
+      heading: "chunks_etag_of"
+
 ::: daffodil.daf_convert._buff_to_file
     options:
       heading: "buff_to_file"

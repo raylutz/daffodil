@@ -768,3 +768,164 @@ def test_from_csv_http_reads_gzip(monkeypatch):
     fake_requests = types.SimpleNamespace(get=get, RequestException=Exception)
     monkeypatch.setitem(sys.modules, 'requests', fake_requests)
     assert Daf.from_csv('https://example.com/people.csv').lol == [['p1', 'Ana Lopez', '34'], ['p2', 'Okafor, Ben', '52']]
+
+
+# ---- chunked CSV: to_csv_chunks(), index_csv_file(), from_csv_chunk(), concat_csv_files() and chunk_rows
+
+import gzip
+
+def _chunk_people():
+    """ Seven people, one with a line break and a quote inside a value. """
+    lol = [[f'p{i}', f'name {i}', str(20 + i)] for i in range(1, 8)]
+    lol[2][1] = 'two\nlines, "quoted"'
+    return Daf(cols=['id', 'name', 'age'], lol=lol)
+
+
+def _all_chunks(source, manifest):
+    """ Every chunk read back, joined in chunk order. """
+    lol = []
+    for ichunk in range(len(manifest)):
+        lol += Daf.from_csv_chunk(source, manifest, ichunk).lol
+    return lol
+
+
+def test_to_csv_chunks_manifest_and_every_chunk_read_back():
+    import io
+    daf = _chunk_people()
+    csv_f = io.BytesIO()
+    manifest = daf.to_csv_chunks(csv_f, chunk_rows=3, chunk_key='id')
+    assert manifest.keyfield == ''
+    assert manifest.columns() == ['start', 'length', 'rows', 'first_key', 'last_key']
+    assert manifest.col('rows') == [3, 3, 1]
+    assert manifest.col('first_key') == ['p1', 'p4', 'p7']
+    assert manifest.col('last_key') == ['p3', 'p6', 'p7']
+    assert manifest.lol[0][0] == len(b'id,name,age\r\n')
+    assert manifest.lol[-1][0] + manifest.lol[-1][1] == len(csv_f.getvalue())
+    assert csv_f.getvalue() == daf.to_csv_buff().encode('utf-8')
+    assert _all_chunks(csv_f, manifest) == daf.lol
+    assert Daf.from_csv_chunk(csv_f, manifest, 0).lol[2][1] == 'two\nlines, "quoted"'
+
+
+def test_to_csv_chunks_without_key_has_three_columns_and_rejects_bad_args():
+    import io
+    daf = _chunk_people()
+    assert daf.to_csv_chunks(io.BytesIO(), chunk_rows=10).lol == [[len(b'id,name,age\r\n'), len(daf.to_csv_buff()) - 13, 7]]
+    with pytest.raises(ValueError):
+        daf.to_csv_chunks(io.BytesIO(), chunk_rows=0)
+    with pytest.raises(KeyError):
+        daf.to_csv_chunks(io.BytesIO(), chunk_rows=2, chunk_key='city')
+
+
+def test_to_csv_chunks_of_an_empty_daf_is_the_header_and_no_chunks():
+    import io
+    csv_f = io.BytesIO()
+    manifest = Daf(cols=['id', 'age']).to_csv_chunks(csv_f, chunk_rows=2)
+    assert len(manifest) == 0
+    assert csv_f.getvalue() == b'id,age\r\n'
+
+
+def test_to_csv_chunks_gz_reads_by_chunk_and_whole():
+    import io
+    daf = _chunk_people()
+    csv_f = io.BytesIO()
+    manifest = daf.to_csv_chunks(csv_f, chunk_rows=3, chunk_key='id', gz=True)
+    assert csv_f.getvalue()[:2] == b'\x1f\x8b'
+    assert _all_chunks(csv_f, manifest) == daf.lol
+    assert Daf.from_csv_buff(csv_f.getvalue()).lol == daf.lol
+    assert gzip.decompress(csv_f.getvalue()) == daf.to_csv_buff().encode('utf-8')
+
+
+def test_index_csv_file_matches_the_manifest_written_with_the_file():
+    import io
+    daf = _chunk_people()
+    for terminator in ['\r\n', '\n']:
+        csv_f = io.BytesIO()
+        written = daf.to_csv_chunks(csv_f, chunk_rows=3, chunk_key='id', line_terminator=terminator)
+        csv_f.seek(0)
+        assert Daf.index_csv_file(csv_f, chunk_rows=3, chunk_key='id').lol == written.lol
+
+
+def test_index_csv_file_from_a_path_with_no_final_line_break(tmp_path):
+    path = tmp_path / 'ages.csv'
+    path.write_bytes(b'id,age\np1,34\np2,52\np3,27')
+    manifest = Daf.index_csv_file(str(path), chunk_rows=2)
+    assert manifest.lol == [[7, 12, 2], [19, 5, 1]]
+    assert _all_chunks(str(path), manifest) == [['p1', '34'], ['p2', '52'], ['p3', '27']]
+
+
+def test_index_csv_file_rejects_gzip_and_a_missing_key(tmp_path):
+    import io
+    with pytest.raises(ValueError):
+        Daf.index_csv_file(io.BytesIO(_chunk_people().to_csv_gz()), chunk_rows=2)
+    with pytest.raises(KeyError):
+        Daf.index_csv_file(io.BytesIO(b'id,age\np1,34\n'), chunk_rows=2, chunk_key='city')
+    with pytest.raises(ValueError):
+        Daf.index_csv_file(io.BytesIO(b'id,age\np1,34\n'), chunk_rows=0)
+
+
+def test_from_csv_chunk_raises_for_a_chunk_past_the_end():
+    import io
+    csv_f = io.BytesIO()
+    manifest = _chunk_people().to_csv_chunks(csv_f, chunk_rows=3)
+    with pytest.raises(IndexError):
+        Daf.from_csv_chunk(csv_f, manifest, 3)
+
+
+def test_from_csv_chunk_takes_the_header_from_the_csv_itself():
+    """ A manifest read back from its CSV file holds text, and the header still comes from the data file. """
+    import io
+    daf = _chunk_people()
+    csv_f = io.BytesIO()
+    manifest = daf.to_csv_chunks(csv_f, chunk_rows=3)
+    text_manifest = Daf.from_csv_buff(manifest.to_csv_buff())
+    assert Daf.from_csv_chunk(csv_f, text_manifest, 2).to_lod() == [{'id': 'p7', 'name': 'name 7', 'age': '27'}]
+
+
+def test_concat_csv_files_joins_sources_of_each_kind(tmp_path):
+    import io
+    path0 = tmp_path / 'part0.csv'
+    path0.write_bytes(b'id,age\r\np1,34\r\np2,52\r\n')
+    sources = [str(path0), io.BytesIO(b'id,age\r\np3,"2\r\n7"\r\n'), b'id,age\r\n', gzip.compress(b'id,age\r\np4,61')]
+    joined_f = io.BytesIO()
+    manifest = Daf.concat_csv_files(sources, joined_f, chunk_key='id')
+    assert joined_f.getvalue() == b'id,age\r\np1,34\r\np2,52\r\np3,"2\r\n7"\r\np4,61\r\n'
+    assert manifest.col('rows') == [2, 1, 0, 1]
+    assert manifest.col('first_key') == ['p1', 'p3', '', 'p4']
+    assert manifest.lol[2][1] == 0
+    assert Daf.from_csv_chunk(joined_f, manifest, 1).lol == [['p3', '2\n7']]
+    assert Daf.from_csv_chunk(joined_f, manifest, 2).lol == []
+    assert _all_chunks(joined_f, manifest) == Daf.from_csv_buff(joined_f.getvalue()).lol
+
+
+def test_concat_csv_files_etags_and_staleness():
+    import io
+    parts = [b'id,age\np1,34\n', b'id,age\np2,52\n']
+    manifest = Daf.concat_csv_files(parts, io.BytesIO(), src_etags=['e0', 'e1'])
+    assert manifest.columns() == ['start', 'length', 'rows', 'src_etag', 'chunks_etag']
+    assert manifest.col('src_etag') == ['e0', 'e1']
+    assert manifest.lol[0][4] == Daf.chunks_etag_of(['e0', 'e1'])
+    assert manifest.lol[1][4] == ''
+    assert Daf.chunks_etag_of(['e0', 'e1']) != Daf.chunks_etag_of(['e0', 'e2'])
+    assert Daf.chunks_etag_of(['e0', 'e1']) != Daf.chunks_etag_of(['e0'])
+
+
+def test_concat_csv_files_gz_and_a_differing_header():
+    import io
+    parts = [b'id,age\np1,34\n', b'id,age\np2,52\n']
+    joined_f = io.BytesIO()
+    manifest = Daf.concat_csv_files(parts, joined_f, gz=True)
+    assert Daf.from_csv_buff(joined_f.getvalue()).lol == [['p1', '34'], ['p2', '52']]
+    assert Daf.from_csv_chunk(joined_f, manifest, 1).lol == [['p2', '52']]
+    with pytest.raises(ValueError):
+        Daf.concat_csv_files([b'id,age\np1,34\n', b'id,years\np2,52\n'], io.BytesIO())
+
+
+def test_to_csv_file_chunk_rows_writes_the_manifest_beside(tmp_path):
+    daf = _chunk_people()
+    for name in ['people.csv', 'people.csv.gz']:
+        path = str(tmp_path / name)
+        assert daf.to_csv_file(path, chunk_rows=3, chunk_key='id') == path
+        manifest = Daf.from_csv(path + '.chunk_manifest.csv')
+        assert manifest.col('rows') == ['3', '3', '1']
+        assert _all_chunks(path, manifest) == daf.lol
+        assert Daf.from_csv(path).lol == daf.lol
