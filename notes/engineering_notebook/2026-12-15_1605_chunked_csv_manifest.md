@@ -54,3 +54,24 @@ index_csv_file() refuses a gzip file for this reason.
 - The AuditEngine integration, written by daffodil and sent to ae4_GA as patches: the parse pass combine,
   smry_lines' manifest in chunk order, the staleness check in pipeline_status, the ZIP directory cache,
   and later the BIF tables.
+
+## ZIP directory by chunk, measured 2026-12-15
+
+AuditEngine's cache today is <archive>.dir.npz in the job's cache, subdir archive_dirs, from utilities/zip_utils.py
+in ae4_GA. CachedDirZipFile takes its directory from the cache. zipinfos_of_arrays_t() builds ZipInfos for a
+task's members only, but still loads every name to find them.
+
+On a generated directory of 461,711 members, Fulton's size, chunks of 101:
+
+| | fetch | time for one chunk |
+| :-- | --: | --: |
+| npz | 10.0 MB | 460 to 500 ms |
+| CSV, manifest and one chunk | 86 KB and 9 KB | 2.2 ms manifest, about 1 ms chunk and ZipInfos |
+
+The whole directory CSV is 42 MB, or 11 MB in chunked gzip. The first CSV call in a process took 130 ms, for imports.
+
+Contiguity: a chunk's members need not be one run for correctness, since each ZipInfo has its own header_offset.
+It matters for speed, for one ranged read. Each member's ZipInfo gives header_offset and _end_offset, so a chunk's
+span in the archive and whether its members abut can be found from the directory rows when the manifest is made.
+
+Open: Q364, chunks set by a column, since tasks differ in size.
