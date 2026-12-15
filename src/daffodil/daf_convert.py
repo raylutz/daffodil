@@ -2060,7 +2060,7 @@ def _index_csv_file(
 def _from_csv_chunk(
         cls:            'type[Daf]',
         source:         Any,                    # a path, or a readable, seekable binary file object.
-        chunk_manifest: 'Daf',                  # the chunk manifest of the CSV.
+        manifest_daf:   'Daf',                  # the chunk manifest of the CSV.
         ichunk:         int,                    # the chunk, which is the manifest's row.
         ) -> 'Daf':
     r"""
@@ -2074,7 +2074,7 @@ def _from_csv_chunk(
 
     Args:
         source: A path, or a readable, seekable binary file object.
-        chunk_manifest: The chunk manifest of the CSV.
+        manifest_daf: The chunk manifest of the CSV.
         ichunk: The chunk to read, by its position in the manifest.
 
     Returns:
@@ -2099,15 +2099,14 @@ def _from_csv_chunk(
         %% daf rows=1; cols=2; keyfield=''; name=''
         <BLANKLINE>
     """
-    start_icol: int = chunk_manifest.hd['start']
-    length_icol: int = chunk_manifest.hd['length']
-    chunk_la: List[Any] = chunk_manifest.lol[ichunk]
+    chunk_da: T_da = manifest_daf[ichunk].to_dict()
+    header_length: int = int(manifest_daf[0].to_dict()['start'])
     binary: Any = open(source, 'rb') if isinstance(source, (str, Path)) else source
     try:
         binary.seek(0)
-        header_b: bytes = binary.read(int(chunk_manifest.lol[0][start_icol]))
-        binary.seek(int(chunk_la[start_icol]))
-        body_b: bytes = binary.read(int(chunk_la[length_icol]))
+        header_b: bytes = binary.read(header_length)
+        binary.seek(int(chunk_da['start']))
+        body_b: bytes = binary.read(int(chunk_da['length']))
     finally:
         if binary is not source:
             binary.close()
