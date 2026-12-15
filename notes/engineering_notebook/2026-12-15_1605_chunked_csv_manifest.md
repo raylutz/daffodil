@@ -89,3 +89,17 @@ What it could answer without reading the CSV: the number of chunks, the number o
 chunk's key range, and whether it is current by chunks_etag. With one small read, the header: columns and
 num_cols. Reading: one chunk as a Daf, chunks in turn, or the whole table. Map and reduce over chunks is what
 the Lambdas already do. It would be read-only, a third kind of table beside Daf and SqlDaf, and should stay small.
+
+## ChunkedDaf, a first step, 2026-12-15
+
+Ray, 2026-12-15: call it a chunked daf, with the variable suffix cdaf. `bif_cdaf[i]` gives chunk i as a Daf.
+`len()` gives the number of chunks. `columns()` and `num_cols()` describe each chunk. The manifest is hidden.
+
+Built in src/daffodil/chunked_daf.py as the class ChunkedDaf. It holds the source, a path or a seekable file
+object, and manifest_daf. The header bytes are read once and kept, so a chunk is then one read.
+num_rows() sums the manifest's rows. Iteration reads chunk by chunk. to_daf() reads all. is_current() compares
+chunks_etag with a listing's etags. from_daf() and from_csv_files() write one and open it.
+Read-only by design. No selection by value and no edits.
+
+Not settled: the class name, shape(), a total-chunks parameter to pad trailing empty indexes, and S3 by path.
+Tests are in tests/test_daf_construction.py with the other chunk tests. A file of their own would need Ray's word.

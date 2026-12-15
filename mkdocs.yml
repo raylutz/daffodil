@@ -74,6 +74,8 @@ nav:
       - Selecting and indexing: api/sqldaf/select.md
       - Modifying: api/sqldaf/modify.md
       - Apply, reduce, group and join: api/sqldaf/apply.md
+  - ChunkedDaf API:
+      - ChunkedDaf: api/chunked_daf.md
   - KeyedList API:
       - KeyedList: api/keyedlist.md
 

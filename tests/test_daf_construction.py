@@ -970,3 +970,69 @@ def test_to_csv_file_chunk_idx_writes_the_manifest_beside(tmp_path):
     manifest = Daf.from_csv(path + '.chunk_manifest.csv')
     assert manifest.col('rows') == ['1', '0', '1']
     assert Daf.from_csv_chunk(path, manifest, 2).lol == [['p2', '2']]
+
+
+# ---- ChunkedDaf: a CSV with its chunk manifest, read one chunk at a time
+
+def test_chunked_daf_answers_from_the_manifest_and_reads_chunks(tmp_path):
+    from daffodil.chunked_daf import ChunkedDaf
+    daf = _chunk_people()
+    for name in ['people.csv', 'people.csv.gz']:
+        path = str(tmp_path / name)
+        people_cdaf = ChunkedDaf.from_daf(daf, path, chunk_rows=3, chunk_key='id')
+        assert len(people_cdaf) == people_cdaf.len() == 3
+        assert people_cdaf.num_rows() == 7
+        assert people_cdaf.columns() == ['id', 'name', 'age']
+        assert people_cdaf.num_cols() == 3
+        assert people_cdaf[0].lol == daf.lol[:3]
+        assert people_cdaf[-1].lol == daf.lol[6:]
+        assert [len(chunk_daf) for chunk_daf in people_cdaf] == [3, 3, 1]
+        assert people_cdaf.to_daf().lol == daf.lol
+        assert ChunkedDaf(path)[1].lol == daf.lol[3:6]
+        with pytest.raises(IndexError):
+            people_cdaf[3]
+
+
+def test_chunked_daf_header_is_read_once(tmp_path):
+    from daffodil.chunked_daf import ChunkedDaf
+    path = str(tmp_path / 'people.csv')
+    people_cdaf = ChunkedDaf.from_daf(_chunk_people(), path, chunk_rows=3)
+    assert people_cdaf.columns() == ['id', 'name', 'age']
+    with open(path, 'r+b') as csv_f:
+        csv_f.write(b'XX')                          # a change to the header after it was read.
+    assert people_cdaf.columns() == ['id', 'name', 'age']
+    assert ChunkedDaf(path).columns() == ['XX', 'name', 'age']
+
+
+def test_chunked_daf_from_a_file_object_needs_the_manifest():
+    import io
+    from daffodil.chunked_daf import ChunkedDaf
+    csv_f = io.BytesIO()
+    manifest_daf = _chunk_people().to_csv_chunks(csv_f, chunk_rows=3)
+    assert ChunkedDaf(csv_f, manifest_daf)[2].col('id') == ['p7']
+    with pytest.raises(ValueError):
+        ChunkedDaf(csv_f)
+
+
+def test_chunked_daf_of_an_empty_table_and_with_empty_chunks(tmp_path):
+    from daffodil.chunked_daf import ChunkedDaf
+    empty_cdaf = ChunkedDaf.from_daf(Daf(cols=['id', 'age']), str(tmp_path / 'empty.csv'), chunk_rows=2)
+    assert (len(empty_cdaf), empty_cdaf.num_rows(), empty_cdaf.columns()) == (0, 0, ['id', 'age'])
+    assert empty_cdaf.to_daf().columns() == ['id', 'age']
+    gap_daf = Daf(cols=['id', 'task'], lol=[['p1', 0], ['p2', 2]])
+    gap_cdaf = ChunkedDaf.from_daf(gap_daf, str(tmp_path / 'gap.csv'), chunk_idx='task')
+    assert [len(chunk_daf) for chunk_daf in gap_cdaf] == [1, 0, 1]
+    assert gap_cdaf[1].columns() == ['id', 'task']
+
+
+def test_chunked_daf_from_csv_files_and_is_current(tmp_path):
+    from daffodil.chunked_daf import ChunkedDaf
+    parts = [b'id,age\np1,34\n', b'id,age\np2,52\np3,27\n']
+    joined_cdaf = ChunkedDaf.from_csv_files(parts, str(tmp_path / 'joined.csv'), chunk_key='id', src_etags=['e0', 'e1'])
+    assert joined_cdaf[1].col('id') == ['p2', 'p3']
+    assert joined_cdaf.is_current(['e0', 'e1']) is True
+    assert joined_cdaf.is_current(['e0', 'e9']) is False
+    assert ChunkedDaf(str(tmp_path / 'joined.csv')).is_current(['e0', 'e1']) is True
+    plain_cdaf = ChunkedDaf.from_csv_files(parts, str(tmp_path / 'plain.csv'))
+    assert plain_cdaf.is_current(['e0', 'e1']) is False
+    assert repr(plain_cdaf) == "%% cdaf chunks=2; rows=3; cols=2; source='plain.csv'"
