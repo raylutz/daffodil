@@ -28,8 +28,9 @@ class ChunkedDaf:
     cdaf, as `bif_cdaf`.
 
     - `cdaf[i]` reads chunk i, as a Daf in memory. Every cell is text, as from `from_csv()`.
-    - `len(cdaf)` and `len()` give the number of chunks.
+    - `num_chunks()` gives the number of chunks.
     - `num_rows()` gives the number of records in the whole table, from the manifest.
+    - It has no `len()`, since that could mean either. `for chunk_daf in cdaf` reads the chunks in turn.
     - `columns()` and `num_cols()` describe each chunk's columns, from the CSV's header line.
 
     It is read-only. A chunk read is a new Daf, so a change to it does not reach the file.
@@ -62,7 +63,7 @@ class ChunkedDaf:
 
         Ask about the whole table. Only the manifest and the header line are read:
 
-        >>> len(orders_cdaf), orders_cdaf.num_rows(), orders_cdaf.num_cols()
+        >>> orders_cdaf.num_chunks(), orders_cdaf.num_rows(), orders_cdaf.num_cols()
         (3, 5, 3)
         >>> orders_cdaf.columns()
         ['id', 'item', 'amount']
@@ -138,7 +139,7 @@ class ChunkedDaf:
             >>> import os, tempfile
             >>> orders = Daf(cols=['id', 'route', 'amount'], lol=[['o1', 0, 34], ['o2', 0, 52], ['o3', 2, 27]])
             >>> routes_cdaf = ChunkedDaf.from_daf(orders, os.path.join(tempfile.mkdtemp(), 'routes.csv'), chunk_idx='route')
-            >>> len(routes_cdaf), len(routes_cdaf[1]), len(routes_cdaf[2])
+            >>> routes_cdaf.num_chunks(), len(routes_cdaf[1]), len(routes_cdaf[2])
             (3, 0, 1)
         """
         daf.to_csv_file(path, chunk_rows=chunk_rows, chunk_idx=chunk_idx, chunk_key=chunk_key)
@@ -197,23 +198,15 @@ class ChunkedDaf:
 
     # ---- Size and columns
 
-    def __len__(self) -> int:
+    def num_chunks(self) -> int:
         """
-        Return the number of chunks, so `len(cdaf)` works.
+        Return the number of chunks.
+
+        A ChunkedDaf has no `len()`, since it could mean chunks or records.
+        Use this for the chunks, and `num_rows()` for the records.
 
         Returns:
-            The number of chunks.
-        """
-        return len(self.manifest_daf)
-
-    def len(self) -> int:
-        """
-        Return the number of chunks, as `len(cdaf)` does.
-
-        It counts chunks, not records. Use `num_rows()` for the records.
-
-        Returns:
-            The number of chunks.
+            The number of chunks, counting any empty ones.
         """
         return len(self.manifest_daf)
 
@@ -277,7 +270,7 @@ class ChunkedDaf:
             An iterator over the chunks.
         """
         ichunk: int
-        for ichunk in range(len(self)):
+        for ichunk in range(self.num_chunks()):
             yield self[ichunk]
 
     def to_daf(self) -> Daf:
@@ -317,7 +310,7 @@ class ChunkedDaf:
 
     def __repr__(self) -> str:
         """ A one-line summary: the chunks, the records, the columns and the source. """
-        return f"%% cdaf chunks={len(self)}; rows={self.num_rows()}; cols={self.num_cols()}; source='{self._source_name()}'"
+        return f"%% cdaf chunks={self.num_chunks()}; rows={self.num_rows()}; cols={self.num_cols()}; source='{self._source_name()}'"
 
     # ---- Internal
 

@@ -219,14 +219,15 @@ byte range then decompresses alone, and the whole file still reads as one CSV. A
 an ordinary gzip file cannot be decompressed alone.
 
 A [ChunkedDaf][daffodil.chunked_daf.ChunkedDaf] keeps the CSV and its manifest together, so the
-manifest stays out of sight. `cdaf[i]` reads chunk i as a Daf. `len(cdaf)` counts the chunks,
-`num_rows()` the records, and `columns()` gives the header's names.
+manifest stays out of sight. `cdaf[i]` reads chunk i as a Daf. `num_chunks()` counts the chunks,
+`num_rows()` the records, and `columns()` gives the header's names. It has no `len()`, since that
+could mean either.
 
 ```pycon
 >>> # Open the orders written above by the CSV's path, and read its last chunk.
 >>> from daffodil.chunked_daf import ChunkedDaf
 >>> orders_cdaf = ChunkedDaf(orders_path)
->>> len(orders_cdaf), orders_cdaf.num_rows(), orders_cdaf.columns()
+>>> orders_cdaf.num_chunks(), orders_cdaf.num_rows(), orders_cdaf.columns()
 (2, 3, ['id', 'item', 'amount'])
 >>> orders_cdaf[-1]
 <BLANKLINE>

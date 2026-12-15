@@ -101,5 +101,8 @@ num_rows() sums the manifest's rows. Iteration reads chunk by chunk. to_daf() re
 chunks_etag with a listing's etags. from_daf() and from_csv_files() write one and open it.
 Read-only by design. No selection by value and no edits.
 
+Ray, 2026-12-15: len(cdaf) is confusing. num_chunks() counts the chunks. ChunkedDaf has no len(), since it
+could mean chunks or records. num_rows() counts the records.
+
 Not settled: the class name, shape(), a total-chunks parameter to pad trailing empty indexes, and S3 by path.
 Tests are in tests/test_daf_construction.py with the other chunk tests. A file of their own would need Ray's word.

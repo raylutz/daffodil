@@ -980,7 +980,9 @@ def test_chunked_daf_answers_from_the_manifest_and_reads_chunks(tmp_path):
     for name in ['people.csv', 'people.csv.gz']:
         path = str(tmp_path / name)
         people_cdaf = ChunkedDaf.from_daf(daf, path, chunk_rows=3, chunk_key='id')
-        assert len(people_cdaf) == people_cdaf.len() == 3
+        assert people_cdaf.num_chunks() == 3
+        with pytest.raises(TypeError):
+            len(people_cdaf)
         assert people_cdaf.num_rows() == 7
         assert people_cdaf.columns() == ['id', 'name', 'age']
         assert people_cdaf.num_cols() == 3
@@ -1017,7 +1019,7 @@ def test_chunked_daf_from_a_file_object_needs_the_manifest():
 def test_chunked_daf_of_an_empty_table_and_with_empty_chunks(tmp_path):
     from daffodil.chunked_daf import ChunkedDaf
     empty_cdaf = ChunkedDaf.from_daf(Daf(cols=['id', 'age']), str(tmp_path / 'empty.csv'), chunk_rows=2)
-    assert (len(empty_cdaf), empty_cdaf.num_rows(), empty_cdaf.columns()) == (0, 0, ['id', 'age'])
+    assert (empty_cdaf.num_chunks(), empty_cdaf.num_rows(), empty_cdaf.columns()) == (0, 0, ['id', 'age'])
     assert empty_cdaf.to_daf().columns() == ['id', 'age']
     gap_daf = Daf(cols=['id', 'task'], lol=[['p1', 0], ['p2', 2]])
     gap_cdaf = ChunkedDaf.from_daf(gap_daf, str(tmp_path / 'gap.csv'), chunk_idx='task')
