@@ -2099,14 +2099,15 @@ def _from_csv_chunk(
         %% daf rows=1; cols=2; keyfield=''; name=''
         <BLANKLINE>
     """
-    chunk_da: T_da = manifest_daf[ichunk].to_dict()
-    header_length: int = int(manifest_daf[0].to_dict()['start'])
+    header_length: int = int(manifest_daf[0, 'start'].to_value())
+    chunk_start: int = int(manifest_daf[ichunk, 'start'].to_value())
+    chunk_length: int = int(manifest_daf[ichunk, 'length'].to_value())
     binary: Any = open(source, 'rb') if isinstance(source, (str, Path)) else source
     try:
         binary.seek(0)
         header_b: bytes = binary.read(header_length)
-        binary.seek(int(chunk_da['start']))
-        body_b: bytes = binary.read(int(chunk_da['length']))
+        binary.seek(chunk_start)
+        body_b: bytes = binary.read(chunk_length)
     finally:
         if binary is not source:
             binary.close()
