@@ -79,3 +79,13 @@ Ray chose option a, with the parameter named chunk_idx, not chunk_col. A name do
 `chunk_idx` names a column of integer chunk indexes, rows in order from 0. An index with no rows gets a
 manifest row of length 0, so row i is still chunk i. Rows out of order raise ValueError. Indexes are read
 with int(), so text from a CSV works.
+
+## Idea, not decided: an object for a CSV with a chunk manifest
+
+Ray, 2026-12-15, thinking out loud: a CSV known to have a chunk manifest could be asked about as a table,
+with methods like a Daf's. Discussed only. No name, no build.
+
+What it could answer without reading the CSV: the number of chunks, the number of rows, the byte size, each
+chunk's key range, and whether it is current by chunks_etag. With one small read, the header: columns and
+num_cols. Reading: one chunk as a Daf, chunks in turn, or the whole table. Map and reduce over chunks is what
+the Lambdas already do. It would be read-only, a third kind of table beside Daf and SqlDaf, and should stay small.
