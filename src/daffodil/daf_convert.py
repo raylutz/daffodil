@@ -1506,6 +1506,7 @@ def _to_csv_file(
         include_header:     bool=True,
         chunk_rows:         int=0,              # if more than 0, write in chunks of this many records, with a chunk manifest beside.
         chunk_key:          str='',             # with chunk_rows, a column whose first and last value each chunk records.
+        chunk_idx:          str='',             # in place of chunk_rows, a column of chunk indexes that sets the chunks.
         #append_if_exists:   bool=False,
         ) -> str:
     r"""
@@ -1528,6 +1529,7 @@ def _to_csv_file(
         include_header: If True, write the column names first.
         chunk_rows: If more than 0, write in chunks of this many records, with a chunk manifest beside the file.
         chunk_key: With `chunk_rows`, a column whose first and last value in each chunk the manifest records.
+        chunk_idx: In place of `chunk_rows`, a column of chunk indexes, in order from 0. See `to_csv_chunks()`.
 
     Returns:
         The path that was written.
@@ -1603,9 +1605,9 @@ def _to_csv_file(
     if isinstance(file_path, Path):  # Convert Path object to string
         file_path = str(file_path)
 
-    if chunk_rows:
+    if chunk_rows or chunk_idx:
         chunked_f: io.BytesIO = io.BytesIO()
-        manifest_daf: 'Daf' = self.to_csv_chunks(chunked_f, chunk_rows, chunk_key=chunk_key,
+        manifest_daf: 'Daf' = self.to_csv_chunks(chunked_f, chunk_rows, chunk_key=chunk_key, chunk_idx=chunk_idx,
                                                  line_terminator=line_terminator, gz=file_path.endswith('.gz'))
         daf_utils.write_buff_to_fp(chunked_f.getvalue(), file_path, fmt='.csv', rtype='binary')
         manifest_daf.to_csv_file(file_path + CHUNK_MANIFEST_SUFFIX)
@@ -1785,11 +1787,11 @@ def _csv_header_and_body(data_b: bytes) -> Tuple[bytes, bytes]:
     return data_b[:end + 1], data_b[end + 1:]
 
 
-def _chunk_facts(header_b: bytes, body_b: bytes, key_col: str) -> Tuple[int, Any, Any]:
+def _chunk_facts(header_b: bytes, body_b: bytes, chunk_key: str) -> Tuple[int, Any, Any]:
     """ The record count of a chunk's records, and the key of its first and last record. """
     reader: Any = csv.reader(io.StringIO((header_b + body_b).decode('utf-8'), newline=''))
     cols_ls: T_ls = next(reader, [])
-    key_idx: int = cols_ls.index(key_col) if key_col else -1
+    key_idx: int = cols_ls.index(chunk_key) if chunk_key else -1
     rows: int = 0
     first_key: Any = NULL
     last_key: Any = NULL
@@ -1803,10 +1805,10 @@ def _chunk_facts(header_b: bytes, body_b: bytes, key_col: str) -> Tuple[int, Any
     return rows, first_key, last_key
 
 
-def _chunk_manifest(rows_lol: List[List[Any]], key_col: str, etags_ls: T_ls | None) -> 'Daf':
+def _chunk_manifest(rows_lol: List[List[Any]], chunk_key: str, etags_ls: T_ls | None) -> 'Daf':
     """ A chunk manifest from its rows of start, length, rows, first_key and last_key, with the etag columns if given. """
-    cols_ls: T_ls = ['start', 'length', 'rows'] + (['first_key', 'last_key'] if key_col else [])
-    lol: List[List[Any]] = [row_la[:3] + (row_la[3:5] if key_col else []) for row_la in rows_lol]
+    cols_ls: T_ls = ['start', 'length', 'rows'] + (['first_key', 'last_key'] if chunk_key else [])
+    lol: List[List[Any]] = [row_la[:3] + (row_la[3:5] if chunk_key else []) for row_la in rows_lol]
     if etags_ls is not None:
         cols_ls += ['src_etag', 'chunks_etag']
         chunks_etag: str = _chunks_etag_of(etags_ls)
@@ -1819,10 +1821,11 @@ def _chunk_manifest(rows_lol: List[List[Any]], key_col: str, etags_ls: T_ls | No
 def _to_csv_chunks(
         self:               'Daf',
         dest:               Any,                    # a writable binary file object.
-        chunk_rows:         int,                    # the records in each chunk. The last may hold fewer.
+        chunk_rows:         int = 0,                # the records in each chunk. The last may hold fewer.
         chunk_key:          str = '',               # a column whose first and last value each chunk records.
         line_terminator:    str | None = None,      # the line ending. '\r\n' if None.
         gz:                 bool = False,           # if True, the header and each chunk are gzip members of their own.
+        chunk_idx:          str = '',               # in place of chunk_rows, a column of chunk indexes that sets the chunks.
         ) -> 'Daf':
     r"""
     Write the Daf as a CSV, chunk by chunk, and give its chunk manifest.
@@ -1839,19 +1842,26 @@ def _to_csv_chunks(
     With `gz`, the header and each chunk are written as gzip members of their own. Each byte range
     then decompresses alone, and the whole file still reads as one CSV with `from_csv()`.
 
+    The chunks are set in one of two ways. With `chunk_rows`, each chunk holds that many records.
+    With `chunk_idx`, a column of the table gives each record's chunk index, as when each chunk is
+    one task's work and tasks differ in size. The indexes are integers from 0, and the rows are in
+    their order. An index with no rows gets a manifest row of length 0, so row i is still chunk i.
+
     Args:
         dest: A writable binary file object, as `open(path, 'wb')` gives.
         chunk_rows: The records in each chunk. The last chunk may hold fewer.
         chunk_key: A column whose first and last value in each chunk the manifest records.
         line_terminator: The line ending. If None, `\r\n` is used.
         gz: If True, the header and each chunk are gzip members of their own.
+        chunk_idx: In place of `chunk_rows`, a column of chunk indexes, in order from 0.
 
     Returns:
         The chunk manifest.
 
     Raises:
-        ValueError: `chunk_rows` is less than 1.
-        KeyError: `chunk_key` is not a column.
+        ValueError: Neither or both of `chunk_rows` and `chunk_idx` are given, `chunk_rows` is less
+            than 1, or the chunk indexes are not in order from 0.
+        KeyError: `chunk_key` or `chunk_idx` is not a column.
 
     Examples:
         Create a Daf of people, and write it in chunks of 2 records to an in-memory file:
@@ -1880,9 +1890,31 @@ def _to_csv_chunks(
         <BLANKLINE>
         %% daf rows=1; cols=2; keyfield=''; name=''
         <BLANKLINE>
+
+        Set the chunks by a column of chunk indexes, one chunk for each delivery route. Route 1 has no
+        orders, so its chunk is empty, and route 2 is still row 2 of the manifest:
+
+        >>> orders = Daf(cols=['id', 'route', 'amount'], lol=[['o1', 0, 34], ['o2', 0, 52], ['o3', 2, 27]])
+        >>> orders_f = io.BytesIO()
+        >>> orders.to_csv_chunks(orders_f, chunk_idx='route')
+        <BLANKLINE>
+        | start | length | rows |
+        | ----: | -----: | ---: |
+        |    17 |     18 |    2 |
+        |    35 |      0 |    0 |
+        |    35 |      9 |    1 |
+        <BLANKLINE>
+        %% daf rows=3; cols=3; keyfield=''; name=''
+        <BLANKLINE>
     """
-    if chunk_rows < 1:
+    if bool(chunk_rows) == bool(chunk_idx):
+        raise ValueError("to_csv_chunks(): give either chunk_rows or chunk_idx.")
+    if chunk_idx:
+        ranges_lot: List[Tuple[int, int]] = _chunk_ranges_of_idx(self.lol, self.hd[chunk_idx])
+    elif chunk_rows < 1:
         raise ValueError(f"to_csv_chunks(): chunk_rows must be at least 1, not {chunk_rows}.")
+    else:
+        ranges_lot = [(start, min(start + chunk_rows, len(self.lol))) for start in range(0, len(self.lol), chunk_rows)]
     if chunk_key:
         self.hd[chunk_key]                          # a name that is not a column raises KeyError.
     terminator: str = '\r\n' if line_terminator is None else line_terminator
@@ -1894,18 +1926,48 @@ def _to_csv_chunks(
     key_idx: int = self.hd[chunk_key] if chunk_key else -1
     rows_lol: List[List[Any]] = []
     start_irow: int
-    for start_irow in range(0, len(self.lol), chunk_rows):
-        part_lol: List[Any] = self.lol[start_irow:start_irow + chunk_rows]
+    end_irow: int
+    for start_irow, end_irow in ranges_lot:
+        if start_irow == end_irow:
+            rows_lol.append([offset, 0, 0, NULL, NULL])     # a chunk index with no rows.
+            continue
+        part_lol: List[Any] = self.lol[start_irow:end_irow]
         part_buff: io.StringIO = io.StringIO()
         csv.writer(part_buff, lineterminator=terminator).writerows(part_lol)
         part_b: bytes = part_buff.getvalue().encode('utf-8')
         if gz:
             part_b = gzip.compress(part_b, mtime=0)
         dest.write(part_b)
-        keys_la: List[Any] = [part_lol[0][key_idx], part_lol[-1][key_idx]] if key_idx >= 0 else []
+        keys_la: List[Any] = [part_lol[0][key_idx], part_lol[-1][key_idx]] if key_idx >= 0 else [NULL, NULL]
         rows_lol.append([offset, len(part_b), len(part_lol)] + keys_la)
         offset += len(part_b)
     return _chunk_manifest(rows_lol, chunk_key, None)
+
+
+def _chunk_ranges_of_idx(lol: List[List[Any]], idx_icol: int) -> List[Tuple[int, int]]:
+    """
+    The row range of each chunk, from a column of chunk indexes in order from 0.
+
+    Range i is chunk i. An index with no rows gets an empty range, so the positions stay aligned.
+    An index is read with int(), so text from a CSV works too.
+    """
+    ranges_lot: List[Tuple[int, int]] = []
+    start_irow: int = 0
+    irow: int
+    for irow in range(len(lol) + 1):
+        chunk: int = int(lol[irow][idx_icol]) if irow < len(lol) else -1
+        if irow < len(lol) and chunk == len(ranges_lot):
+            continue                                # the same chunk goes on.
+        if irow > start_irow:
+            ranges_lot.append((start_irow, irow))
+        start_irow = irow
+        if irow == len(lol):
+            break
+        if chunk < len(ranges_lot):
+            raise ValueError(f"to_csv_chunks(): chunk index {chunk} at row {irow} is out of order.")
+        while len(ranges_lot) < chunk:
+            ranges_lot.append((irow, irow))         # an index with no rows.
+    return ranges_lot
 
 
 def _index_csv_file(

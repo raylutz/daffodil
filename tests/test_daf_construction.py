@@ -929,3 +929,44 @@ def test_to_csv_file_chunk_rows_writes_the_manifest_beside(tmp_path):
         assert manifest.col('rows') == ['3', '3', '1']
         assert _all_chunks(path, manifest) == daf.lol
         assert Daf.from_csv(path).lol == daf.lol
+
+
+def test_to_csv_chunks_chunk_idx_sets_the_chunks_and_keeps_gaps():
+    import io
+    daf = Daf(cols=['id', 'task', 'age'], lol=[['p1', 1, 34], ['p2', 1, 52], ['p3', 3, 27], ['p4', 3, 61], ['p5', 4, 45]])
+    for gz in [False, True]:
+        csv_f = io.BytesIO()
+        manifest = daf.to_csv_chunks(csv_f, chunk_idx='task', chunk_key='id', gz=gz)
+        assert manifest.col('rows') == [0, 2, 0, 2, 1]
+        assert manifest.col('first_key') == ['', 'p1', '', 'p3', 'p5']
+        assert manifest.col('length')[0] == 0
+        assert Daf.from_csv_chunk(csv_f, manifest, 0).lol == []
+        assert Daf.from_csv_chunk(csv_f, manifest, 0).columns() == ['id', 'task', 'age']
+        assert Daf.from_csv_chunk(csv_f, manifest, 3).col('id') == ['p3', 'p4']
+        assert Daf.from_csv_buff(csv_f.getvalue()).col('id') == ['p1', 'p2', 'p3', 'p4', 'p5']
+
+
+def test_to_csv_chunks_chunk_idx_reads_text_indexes_and_rejects_bad_order():
+    import io
+    text_daf = Daf(cols=['id', 'task'], lol=[['p1', '0'], ['p2', '2']])
+    assert text_daf.to_csv_chunks(io.BytesIO(), chunk_idx='task').col('rows') == [1, 0, 1]
+    with pytest.raises(ValueError):
+        Daf(cols=['id', 'task'], lol=[['p1', 1], ['p2', 0]]).to_csv_chunks(io.BytesIO(), chunk_idx='task')
+    with pytest.raises(ValueError):
+        Daf(cols=['id', 'task'], lol=[['p1', 0], ['p2', 1], ['p3', 0]]).to_csv_chunks(io.BytesIO(), chunk_idx='task')
+    with pytest.raises(ValueError):
+        text_daf.to_csv_chunks(io.BytesIO(), chunk_rows=2, chunk_idx='task')
+    with pytest.raises(ValueError):
+        text_daf.to_csv_chunks(io.BytesIO())
+    with pytest.raises(KeyError):
+        text_daf.to_csv_chunks(io.BytesIO(), chunk_idx='route')
+    assert Daf(cols=['id', 'task']).to_csv_chunks(io.BytesIO(), chunk_idx='task').lol == []
+
+
+def test_to_csv_file_chunk_idx_writes_the_manifest_beside(tmp_path):
+    daf = Daf(cols=['id', 'task'], lol=[['p1', 0], ['p2', 2]])
+    path = str(tmp_path / 'tasks.csv')
+    assert daf.to_csv_file(path, chunk_idx='task') == path
+    manifest = Daf.from_csv(path + '.chunk_manifest.csv')
+    assert manifest.col('rows') == ['1', '0', '1']
+    assert Daf.from_csv_chunk(path, manifest, 2).lol == [['p2', '2']]

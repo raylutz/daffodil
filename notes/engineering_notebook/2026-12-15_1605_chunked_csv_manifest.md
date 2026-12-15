@@ -74,4 +74,8 @@ Contiguity: a chunk's members need not be one run for correctness, since each Zi
 It matters for speed, for one ranged read. Each member's ZipInfo gives header_offset and _end_offset, so a chunk's
 span in the archive and whether its members abut can be found from the directory rows when the manifest is made.
 
-Open: Q364, chunks set by a column, since tasks differ in size.
+Q364, settled 2026-12-15: chunks set by a column, as the ZIP directory needs, since tasks differ in size.
+Ray chose option a, with the parameter named chunk_idx, not chunk_col. A name does not end in _col.
+`chunk_idx` names a column of integer chunk indexes, rows in order from 0. An index with no rows gets a
+manifest row of length 0, so row i is still chunk i. Rows out of order raise ValueError. Indexes are read
+with int(), so text from a CSV works.
