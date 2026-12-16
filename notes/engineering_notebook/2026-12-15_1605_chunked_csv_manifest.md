@@ -106,3 +106,19 @@ could mean chunks or records. num_rows() counts the records.
 
 Not settled: the class name, shape(), a total-chunks parameter to pad trailing empty indexes, and S3 by path.
 Tests are in tests/test_daf_construction.py with the other chunk tests. A file of their own would need Ray's word.
+
+## Idea, discussed 2026-12-16: chunks whose members are scattered in the archive
+
+Ray: for template delegation there is one chunk per Lambda, and its ballots are scattered through the archive.
+Each chunk then needs a list of offsets into the zip, not one range.
+
+Discussed only. The design already covers it, without a new kind of descriptor:
+- The manifest indexes the directory CSV, not the zip. Each directory row holds its member's own header_offset.
+- Write the directory CSV in the template chunk order, with chunk_idx. Each chunk is then one range of the CSV,
+  and its rows are the list of offsets, wherever the members lie in the zip.
+- One directory CSV serves one chunking. Archive-order chunks and template chunks are two ChunkedDafs of the same
+  zip's directory, each in its own order. At Fulton's size a directory is 42 MB, 11 MB gzipped.
+- A member needed by two chunks appears in both.
+- Scattered members cost one ranged read each, unless members next to each other are read as one run.
+  Not measured.
+- A delegator needs only the manifest: num_chunks() to launch, and rows to skip empty chunks.
