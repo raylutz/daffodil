@@ -122,3 +122,19 @@ Discussed only. The design already covers it, without a new kind of descriptor:
 - Scattered members cost one ranged read each, unless members next to each other are read as one run.
   Not measured.
 - A delegator needs only the manifest: num_chunks() to launch, and rows to skip empty chunks.
+
+## The ranges column, settled 2026-12-16, Q365, Q366 and Q367
+
+- One location column, `ranges`, in place of start and length: a list of (start, stop) byte tuples,
+  stop one past the end. A written chunk has one range. An empty chunk has none. A scattered chunk,
+  as a template's ballots, has one per run of neighbouring records. Each range is one read.
+- Plain tuples, not Python ranges: each entry becomes its own read, not a loop. Written to a CSV as PYON,
+  they read back as tuples. A Python range would read back as text.
+- Ray first ruled out the word range in the name, then chose `ranges`, since select_irows() takes the
+  tuples as ranges.
+- The header is read as the CSV's first line, since a scattered chunk 0 need not begin after it. For a
+  gzip CSV it is the first gzip member, decompressed alone to find its end.
+- Q367: select_irows() takes a list of (start, stop) tuples as ranges. Any other list raises TypeError.
+  Before, such a list returned every row with no error. In brackets a tuple is still a range of keys.
+- A scattered manifest is built by hand from a manifest of one record per chunk: take each record's
+  range and merge neighbours. A helper for it is not built yet.

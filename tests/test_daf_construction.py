@@ -795,12 +795,13 @@ def test_to_csv_chunks_manifest_and_every_chunk_read_back():
     csv_f = io.BytesIO()
     manifest = daf.to_csv_chunks(csv_f, chunk_rows=3, chunk_key='id')
     assert manifest.keyfield == ''
-    assert manifest.columns() == ['start', 'length', 'rows', 'first_key', 'last_key']
+    assert manifest.columns() == ['ranges', 'rows', 'first_key', 'last_key']
     assert manifest.col('rows') == [3, 3, 1]
     assert manifest.col('first_key') == ['p1', 'p4', 'p7']
     assert manifest.col('last_key') == ['p3', 'p6', 'p7']
-    assert manifest.lol[0][0] == len(b'id,name,age\r\n')
-    assert manifest.lol[-1][0] + manifest.lol[-1][1] == len(csv_f.getvalue())
+    assert manifest[0, 'ranges'].to_value()[0][0] == len(b'id,name,age\r\n')
+    assert manifest[-1, 'ranges'].to_value()[0][1] == len(csv_f.getvalue())
+    assert manifest[0, 'ranges'].to_value()[0][1] == manifest[1, 'ranges'].to_value()[0][0]
     assert csv_f.getvalue() == daf.to_csv_buff().encode('utf-8')
     assert _all_chunks(csv_f, manifest) == daf.lol
     assert Daf.from_csv_chunk(csv_f, manifest, 0).lol[2][1] == 'two\nlines, "quoted"'
@@ -809,7 +810,7 @@ def test_to_csv_chunks_manifest_and_every_chunk_read_back():
 def test_to_csv_chunks_without_key_has_three_columns_and_rejects_bad_args():
     import io
     daf = _chunk_people()
-    assert daf.to_csv_chunks(io.BytesIO(), chunk_rows=10).lol == [[len(b'id,name,age\r\n'), len(daf.to_csv_buff()) - 13, 7]]
+    assert daf.to_csv_chunks(io.BytesIO(), chunk_rows=10).lol == [[[(13, len(daf.to_csv_buff()))], 7]]
     with pytest.raises(ValueError):
         daf.to_csv_chunks(io.BytesIO(), chunk_rows=0)
     with pytest.raises(KeyError):
@@ -849,7 +850,7 @@ def test_index_csv_file_from_a_path_with_no_final_line_break(tmp_path):
     path = tmp_path / 'ages.csv'
     path.write_bytes(b'id,age\np1,34\np2,52\np3,27')
     manifest = Daf.index_csv_file(str(path), chunk_rows=2)
-    assert manifest.lol == [[7, 12, 2], [19, 5, 1]]
+    assert manifest.lol == [[[(7, 19)], 2], [[(19, 24)], 1]]
     assert _all_chunks(str(path), manifest) == [['p1', '34'], ['p2', '52'], ['p3', '27']]
 
 
@@ -891,7 +892,7 @@ def test_concat_csv_files_joins_sources_of_each_kind(tmp_path):
     assert joined_f.getvalue() == b'id,age\r\np1,34\r\np2,52\r\np3,"2\r\n7"\r\np4,61\r\n'
     assert manifest.col('rows') == [2, 1, 0, 1]
     assert manifest.col('first_key') == ['p1', 'p3', '', 'p4']
-    assert manifest.lol[2][1] == 0
+    assert manifest[2, 'ranges'].to_value() == []
     assert Daf.from_csv_chunk(joined_f, manifest, 1).lol == [['p3', '2\n7']]
     assert Daf.from_csv_chunk(joined_f, manifest, 2).lol == []
     assert _all_chunks(joined_f, manifest) == Daf.from_csv_buff(joined_f.getvalue()).lol
@@ -901,10 +902,10 @@ def test_concat_csv_files_etags_and_staleness():
     import io
     parts = [b'id,age\np1,34\n', b'id,age\np2,52\n']
     manifest = Daf.concat_csv_files(parts, io.BytesIO(), src_etags=['e0', 'e1'])
-    assert manifest.columns() == ['start', 'length', 'rows', 'src_etag', 'chunks_etag']
+    assert manifest.columns() == ['ranges', 'rows', 'src_etag', 'chunks_etag']
     assert manifest.col('src_etag') == ['e0', 'e1']
-    assert manifest.lol[0][4] == Daf.chunks_etag_of(['e0', 'e1'])
-    assert manifest.lol[1][4] == ''
+    assert manifest[0, 'chunks_etag'].to_value() == Daf.chunks_etag_of(['e0', 'e1'])
+    assert manifest[1, 'chunks_etag'].to_value() == ''
     assert Daf.chunks_etag_of(['e0', 'e1']) != Daf.chunks_etag_of(['e0', 'e2'])
     assert Daf.chunks_etag_of(['e0', 'e1']) != Daf.chunks_etag_of(['e0'])
 
@@ -939,7 +940,7 @@ def test_to_csv_chunks_chunk_idx_sets_the_chunks_and_keeps_gaps():
         manifest = daf.to_csv_chunks(csv_f, chunk_idx='task', chunk_key='id', gz=gz)
         assert manifest.col('rows') == [0, 2, 0, 2, 1]
         assert manifest.col('first_key') == ['', 'p1', '', 'p3', 'p5']
-        assert manifest.col('length')[0] == 0
+        assert manifest[0, 'ranges'].to_value() == []
         assert Daf.from_csv_chunk(csv_f, manifest, 0).lol == []
         assert Daf.from_csv_chunk(csv_f, manifest, 0).columns() == ['id', 'task', 'age']
         assert Daf.from_csv_chunk(csv_f, manifest, 3).col('id') == ['p3', 'p4']
@@ -1038,3 +1039,22 @@ def test_chunked_daf_from_csv_files_and_is_current(tmp_path):
     plain_cdaf = ChunkedDaf.from_csv_files(parts, str(tmp_path / 'plain.csv'))
     assert plain_cdaf.is_current(['e0', 'e1']) is False
     assert repr(plain_cdaf) == "%% cdaf chunks=2; rows=3; cols=2; source='plain.csv'"
+
+
+def test_from_csv_chunk_reads_scattered_ranges_and_a_text_manifest(tmp_path):
+    """ A chunk of several ranges picks records from anywhere in the CSV, plain or from a manifest file. """
+    daf = _chunk_people()
+    path = str(tmp_path / 'people.csv')
+    with open(path, 'wb') as csv_f:
+        record_manifest = daf.to_csv_chunks(csv_f, chunk_rows=1)
+    ranges_lot = [record_manifest[irow, 'ranges'].to_value()[0] for irow in [6, 1, 2, 4]]
+    assert ranges_lot[1][1] == ranges_lot[2][0]
+    scattered = Daf(cols=['ranges', 'rows'], lol=[[ranges_lot, 4], [[], 0]])
+    assert Daf.from_csv_chunk(path, scattered, 0).col('id') == ['p7', 'p2', 'p3', 'p5']
+    assert Daf.from_csv_chunk(path, scattered, 1).lol == []
+    scattered.to_csv_file(str(tmp_path / 'scattered.csv'))
+    text_manifest = Daf.from_csv(str(tmp_path / 'scattered.csv'))
+    assert text_manifest[0, 'ranges'].to_value() == str(ranges_lot)
+    assert Daf.from_csv_chunk(path, text_manifest, 0).col('id') == ['p7', 'p2', 'p3', 'p5']
+    from daffodil.chunked_daf import ChunkedDaf
+    assert ChunkedDaf(path, text_manifest)[0].col('id') == ['p7', 'p2', 'p3', 'p5']

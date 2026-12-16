@@ -10,10 +10,10 @@ and never handles the manifest.
 
 import os
 from pathlib import Path
-from typing import Any, Iterator, List
+from typing import Any, Callable, Iterator, List, Tuple
 
 from daffodil.daf import Daf
-from daffodil.daf_convert import CHUNK_MANIFEST_SUFFIX, _chunks_etag_of
+from daffodil.daf_convert import CHUNK_MANIFEST_SUFFIX, _chunks_etag_of, _chunk_ranges, _read_csv_header, _read_ranges
 from daffodil.lib.daf_types import T_ls
 
 
@@ -36,9 +36,11 @@ class ChunkedDaf:
     It is read-only. A chunk read is a new Daf, so a change to it does not reach the file.
 
     The manifest has one row per chunk, in chunk order, so chunk i is its row i, with no lookup.
-    It gives each chunk's byte range in the CSV, its record count, and other facts. See
-    `to_csv_chunks()` for its columns. It never holds the header line. The header is read from
-    the CSV itself, once, so the columns always match the file.
+    It gives each chunk's byte ranges in the CSV, its record count, and other facts. See
+    `to_csv_chunks()` for its columns. A chunk's ranges may be one run of records, or several
+    runs scattered through the CSV, so two manifests can give two views of one CSV. It never
+    holds the header line. The header is read from the CSV itself, once, so the columns always
+    match the file.
 
     Make one with `from_daf()` or `from_csv_files()`, or open one that was written before by its
     path. For a CSV on S3, pass a seekable file object, as smart_open gives, and the manifest.
@@ -247,7 +249,8 @@ class ChunkedDaf:
         """
         Read one chunk, by its position, as a Daf in memory.
 
-        Only the chunk's bytes are read. A negative position counts from the end.
+        Only the chunk's bytes are read, one read for each of its ranges. A negative position
+        counts from the end.
 
         Args:
             ichunk: The chunk to read.
@@ -258,9 +261,8 @@ class ChunkedDaf:
         Raises:
             IndexError: There is no such chunk.
         """
-        start: int = int(self.manifest_daf[ichunk, 'start'].to_value())
-        length: int = int(self.manifest_daf[ichunk, 'length'].to_value())
-        return Daf.from_csv_buff(self._header() + self._read(start, length))
+        ranges_lot: List[Tuple[int, int]] = _chunk_ranges(self.manifest_daf, ichunk)
+        return Daf.from_csv_buff(self._header() + self._with_binary(lambda binary: _read_ranges(binary, ranges_lot)))
 
     def __iter__(self) -> Iterator[Daf]:
         """
@@ -321,23 +323,14 @@ class ChunkedDaf:
         return type(self.source).__name__
 
     def _header(self) -> bytes:
-        """
-        The CSV's header bytes, the bytes before chunk 0, read once and kept.
-
-        A table with no chunks holds only its header, so the whole file is read.
-        """
+        """ The CSV's header line, as the bytes in the file, read once and kept. """
         if self._header_b is None:
-            if len(self.manifest_daf):
-                self._header_b = self._read(0, int(self.manifest_daf[0, 'start'].to_value()))
-            else:
-                self._header_b = self._read(0, -1)
+            self._header_b = self._with_binary(_read_csv_header)
         return self._header_b
 
-    def _read(self, start: int, length: int) -> bytes:
-        """ The bytes of the source from start, for length bytes. """
+    def _with_binary(self, read: Callable[[Any], bytes]) -> bytes:
+        """ The bytes a read gives from the source, opened for it when it is a path. """
         if isinstance(self.source, (str, Path)):
             with open(self.source, 'rb') as source_f:
-                source_f.seek(start)
-                return source_f.read(length)
-        self.source.seek(start)
-        return self.source.read(length)
+                return read(source_f)
+        return read(self.source)

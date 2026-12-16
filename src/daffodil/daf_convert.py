@@ -18,6 +18,7 @@ import io
 import csv
 import gzip
 import hashlib
+import zlib
 import json
 from pathlib import Path
 
@@ -1586,12 +1587,12 @@ def _to_csv_file(
         >>> manifest = Daf.from_csv(chunked_path + '.chunk_manifest.csv')
         >>> manifest
         <BLANKLINE>
-        | start | length | rows | first_key | last_key |
-        | ----: | -----: | ---: | --------: | -------: |
-        |     8 |     13 |    2 |        a1 |       b2 |
-        |    21 |      6 |    1 |        c3 |       c3 |
+        |   ranges   | rows | first_key | last_key |
+        | ---------: | ---: | --------: | -------: |
+        |  [(8, 21)] |    2 |        a1 |       b2 |
+        | [(21, 27)] |    1 |        c3 |       c3 |
         <BLANKLINE>
-        %% daf rows=2; cols=5; keyfield=''; name=''
+        %% daf rows=2; cols=4; keyfield=''; name=''
         <BLANKLINE>
         >>> Daf.from_csv_chunk(chunked_path, manifest, 1)
         <BLANKLINE>
@@ -1741,13 +1742,16 @@ def _to_csv_gz(
 # ---- Chunked CSV, read one chunk at a time through a chunk manifest
 # A chunk manifest is a Daf with no keyfield, one row per chunk, in chunk order. Row i is chunk i,
 # so a reader takes it by position, with nothing to build. Its columns:
-#     start, length         the byte range of the chunk's records in the CSV.
+#     ranges                where the chunk's records lie in the CSV: a list of (start, stop) byte
+#                           tuples, stop one past the end, as in a slice. A contiguous chunk has one.
+#                           A scattered chunk has one for each run of neighbouring records. An empty
+#                           chunk has none. The tuples are written to a CSV as PYON, and read back.
 #     rows                  the chunk's record count.
 #     first_key, last_key   the key of its first and last record, when a key column is named.
 #     src_etag              the etag of the file the chunk came from, when the caller gives them.
 #     chunks_etag           in row 0 only, one hash of every src_etag in order.
-# The header line is never kept in the manifest. A reader takes it from the CSV itself, the bytes
-# before chunk 0, so a manifest and a CSV can never disagree about the columns.
+# The header line is never kept in the manifest. A reader takes it from the CSV itself, its first
+# line, so a manifest and a CSV can never disagree about the columns.
 # In a gzipped CSV, the header and each chunk are gzip members of their own, so each byte range
 # decompresses alone, and the whole file still reads as one CSV.
 
@@ -1806,16 +1810,70 @@ def _chunk_facts(header_b: bytes, body_b: bytes, chunk_key: str) -> Tuple[int, A
 
 
 def _chunk_manifest(rows_lol: List[List[Any]], chunk_key: str, etags_ls: T_ls | None) -> 'Daf':
-    """ A chunk manifest from its rows of start, length, rows, first_key and last_key, with the etag columns if given. """
-    cols_ls: T_ls = ['start', 'length', 'rows'] + (['first_key', 'last_key'] if chunk_key else [])
-    lol: List[List[Any]] = [row_la[:3] + (row_la[3:5] if chunk_key else []) for row_la in rows_lol]
+    """
+    A chunk manifest from rows of start, length, rows, first_key and last_key.
+
+    Each start and length becomes the chunk's list of ranges. A chunk of length 0 has none.
+    The etag columns are added when etags are given.
+    """
+    cols_ls: T_ls = ['ranges', 'rows'] + (['first_key', 'last_key'] if chunk_key else [])
+    lol: List[List[Any]] = [[[(row_la[0], row_la[0] + row_la[1])] if row_la[1] else [], row_la[2]]
+                            + (row_la[3:5] if chunk_key else []) for row_la in rows_lol]
     if etags_ls is not None:
         cols_ls += ['src_etag', 'chunks_etag']
         chunks_etag: str = _chunks_etag_of(etags_ls)
         lol = [row_la + [etag, chunks_etag if irow == 0 else NULL] for irow, (row_la, etag) in enumerate(zip(lol, etags_ls))]
     manifest_daf: 'Daf' = Daf(cols=cols_ls, lol=lol)
-    manifest_daf.cur_dtypes = {'start': int, 'length': int, 'rows': int}
+    manifest_daf.cur_dtypes = {'ranges': list, 'rows': int}
     return manifest_daf
+
+
+def _chunk_ranges(manifest_daf: 'Daf', ichunk: int) -> List[Tuple[int, int]]:
+    """ The ranges of one chunk. A manifest read from a CSV holds them as PYON text, read here. """
+    ranges: Any = manifest_daf[ichunk, 'ranges'].to_value()
+    if isinstance(ranges, str):
+        ranges = daf_utils.unflatten_val(ranges)
+    return cast(List[Tuple[int, int]], ranges)
+
+
+def _read_csv_header(binary: Any) -> bytes:
+    """
+    The CSV's header line, as the bytes in the file, read from its start.
+
+    In a gzip CSV the header is a gzip member of its own, and its compressed bytes are given.
+    The header has no quoted line break.
+    """
+    binary.seek(0)
+    data_b: bytes = b''
+    block_b: bytes
+    if binary.read(2) == GZIP_MAGIC:
+        binary.seek(0)
+        unzip: Any = zlib.decompressobj(wbits=31)
+        while not unzip.eof:
+            block_b = binary.read(65536)
+            if not block_b:
+                break
+            data_b += block_b
+            unzip.decompress(block_b)
+        return data_b[:len(data_b) - len(unzip.unused_data)]
+    binary.seek(0)
+    while b'\n' not in data_b:
+        block_b = binary.read(65536)
+        if not block_b:
+            return data_b
+        data_b += block_b
+    return data_b[:data_b.index(b'\n') + 1]
+
+
+def _read_ranges(binary: Any, ranges_lot: List[Tuple[int, int]]) -> bytes:
+    """ The bytes of each (start, stop) range in turn, joined. """
+    parts_lb: List[bytes] = []
+    start: int
+    stop: int
+    for start, stop in ranges_lot:
+        binary.seek(start)
+        parts_lb.append(binary.read(stop - start))
+    return b''.join(parts_lb)
 
 
 def _to_csv_chunks(
@@ -1835,9 +1893,12 @@ def _to_csv_chunks(
     does. It is taken from the bytes as they are written, so nothing is measured again.
     `to_csv_file()` with `chunk_rows` uses this, and saves the manifest beside the file.
 
-    The manifest is a Daf with no keyfield. Row i is chunk i, taken by position. It holds the byte
-    start, length and record count of each chunk, and with `chunk_key`, its first and last key. It never
-    holds the header line, which a reader takes from the CSV itself.
+    The manifest is a Daf with no keyfield. Row i is chunk i, taken by position. Its column `ranges`
+    gives where the chunk's records lie, as a list of (start, stop) byte tuples, stop one past the end.
+    A chunk written here has one range, or none if it is empty. A manifest made another way may give a
+    chunk several ranges, to pick records scattered through the CSV. The column `rows` gives the record
+    count, and with `chunk_key`, `first_key` and `last_key` give the key of the first and last record.
+    The manifest never holds the header line, which a reader takes from the CSV itself.
 
     With `gz`, the header and each chunk are written as gzip members of their own. Each byte range
     then decompresses alone, and the whole file still reads as one CSV with `from_csv()`.
@@ -1845,7 +1906,7 @@ def _to_csv_chunks(
     The chunks are set in one of two ways. With `chunk_rows`, each chunk holds that many records.
     With `chunk_idx`, a column of the table gives each record's chunk index, as when each chunk is
     one task's work and tasks differ in size. The indexes are integers from 0, and the rows are in
-    their order. An index with no rows gets a manifest row of length 0, so row i is still chunk i.
+    their order. An index with no rows gets a manifest row with no ranges, so row i is still chunk i.
 
     Args:
         dest: A writable binary file object, as `open(path, 'wb')` gives.
@@ -1872,12 +1933,12 @@ def _to_csv_chunks(
         >>> manifest = people.to_csv_chunks(csv_f, chunk_rows=2, chunk_key='id')
         >>> manifest
         <BLANKLINE>
-        | start | length | rows | first_key | last_key |
-        | ----: | -----: | ---: | --------: | -------: |
-        |     9 |     29 |    2 |        p1 |       p2 |
-        |    38 |     12 |    1 |        p3 |       p3 |
+        |   ranges   | rows | first_key | last_key |
+        | ---------: | ---: | --------: | -------: |
+        |  [(9, 38)] |    2 |        p1 |       p2 |
+        | [(38, 50)] |    1 |        p3 |       p3 |
         <BLANKLINE>
-        %% daf rows=2; cols=5; keyfield=''; name=''
+        %% daf rows=2; cols=4; keyfield=''; name=''
         <BLANKLINE>
 
         Read chunk 1 back, by its byte range:
@@ -1898,13 +1959,13 @@ def _to_csv_chunks(
         >>> orders_f = io.BytesIO()
         >>> orders.to_csv_chunks(orders_f, chunk_idx='route')
         <BLANKLINE>
-        | start | length | rows |
-        | ----: | -----: | ---: |
-        |    17 |     18 |    2 |
-        |    35 |      0 |    0 |
-        |    35 |      9 |    1 |
+        |   ranges   | rows |
+        | ---------: | ---: |
+        | [(17, 35)] |    2 |
+        |         [] |    0 |
+        | [(35, 44)] |    1 |
         <BLANKLINE>
-        %% daf rows=3; cols=3; keyfield=''; name=''
+        %% daf rows=3; cols=2; keyfield=''; name=''
         <BLANKLINE>
     """
     if bool(chunk_rows) == bool(chunk_idx):
@@ -2006,12 +2067,12 @@ def _index_csv_file(
         >>> csv_f = io.BytesIO(notes.to_csv_buff().encode('utf-8'))
         >>> Daf.index_csv_file(csv_f, chunk_rows=2, chunk_key='id')
         <BLANKLINE>
-        | start | length | rows | first_key | last_key |
-        | ----: | -----: | ---: | --------: | -------: |
-        |     9 |     30 |    2 |        n1 |       n2 |
-        |    39 |      9 |    1 |        n3 |       n3 |
+        |   ranges   | rows | first_key | last_key |
+        | ---------: | ---: | --------: | -------: |
+        |  [(9, 39)] |    2 |        n1 |       n2 |
+        | [(39, 48)] |    1 |        n3 |       n3 |
         <BLANKLINE>
-        %% daf rows=2; cols=5; keyfield=''; name=''
+        %% daf rows=2; cols=4; keyfield=''; name=''
         <BLANKLINE>
     """
     if chunk_rows < 1:
@@ -2066,9 +2127,9 @@ def _from_csv_chunk(
     r"""
     Read one chunk of a large CSV, by its byte range in the chunk manifest.
 
-    The manifest's row `ichunk` gives the chunk's byte range. The header line is read from the CSV
-    itself, from the bytes before chunk 0, so the columns always match the file. That is two reads,
-    each of only the bytes needed. A gzipped CSV written by `to_csv_chunks(gz=True)` is read the same way.
+    The manifest's row `ichunk` gives the chunk's byte ranges, and each range is one read. The header
+    line is read from the CSV itself, its first line, so the columns always match the file. A gzipped
+    CSV written by `to_csv_chunks(gz=True)` is read the same way.
 
     For a file on S3, pass a seekable file object, as smart_open gives.
 
@@ -2098,16 +2159,30 @@ def _from_csv_chunk(
         <BLANKLINE>
         %% daf rows=1; cols=2; keyfield=''; name=''
         <BLANKLINE>
+
+        Pick records scattered through the CSV, with a manifest row of two ranges. Each record's range
+        comes from a manifest of one record per chunk:
+
+        >>> record_f = io.BytesIO()
+        >>> record_manifest = people.to_csv_chunks(record_f, chunk_rows=1)
+        >>> picks = record_manifest[0, 'ranges'].to_value() + record_manifest[2, 'ranges'].to_value()
+        >>> picks
+        [(9, 23), (38, 50)]
+        >>> Daf.from_csv_chunk(record_f, Daf(cols=['ranges', 'rows'], lol=[[picks, 2]]), 0)
+        <BLANKLINE>
+        | id |   name    |
+        | -: | --------: |
+        | p1 | Ana Lopez |
+        | p3 |   Chen Wu |
+        <BLANKLINE>
+        %% daf rows=2; cols=2; keyfield=''; name=''
+        <BLANKLINE>
     """
-    header_length: int = int(manifest_daf[0, 'start'].to_value())
-    chunk_start: int = int(manifest_daf[ichunk, 'start'].to_value())
-    chunk_length: int = int(manifest_daf[ichunk, 'length'].to_value())
+    ranges_lot: List[Tuple[int, int]] = _chunk_ranges(manifest_daf, ichunk)
     binary: Any = open(source, 'rb') if isinstance(source, (str, Path)) else source
     try:
-        binary.seek(0)
-        header_b: bytes = binary.read(header_length)
-        binary.seek(chunk_start)
-        body_b: bytes = binary.read(chunk_length)
+        header_b: bytes = _read_csv_header(binary)
+        body_b: bytes = _read_ranges(binary, ranges_lot)
     finally:
         if binary is not source:
             binary.close()
@@ -2157,12 +2232,12 @@ def _concat_csv_files(
         >>> manifest = Daf.concat_csv_files([part0, part1], joined_f, chunk_key='id', src_etags=['e0', 'e1'])
         >>> manifest
         <BLANKLINE>
-        | start | length | rows | first_key | last_key | src_etag |           chunks_etag            |
-        | ----: | -----: | ---: | --------: | -------: | -------: | -------------------------------: |
-        |    10 |     12 |    2 |        b1 |       b2 |       e0 | 86437ead3a5bd7c04eb94d8d605390dd |
-        |    22 |      6 |    1 |        b3 |       b3 |       e1 |                                  |
+        |   ranges   | rows | first_key | last_key | src_etag |           chunks_etag            |
+        | ---------: | ---: | --------: | -------: | -------: | -------------------------------: |
+        | [(10, 22)] |    2 |        b1 |       b2 |       e0 | 86437ead3a5bd7c04eb94d8d605390dd |
+        | [(22, 28)] |    1 |        b3 |       b3 |       e1 |                                  |
         <BLANKLINE>
-        %% daf rows=2; cols=7; keyfield=''; name=''
+        %% daf rows=2; cols=6; keyfield=''; name=''
         <BLANKLINE>
 
         The joined file reads whole as one CSV, or chunk by chunk:

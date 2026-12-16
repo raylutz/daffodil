@@ -187,15 +187,21 @@ another kind, becomes a new column, with no error. The strict default stops both
 A table too large for one task can stay a CSV file, read one chunk at a time, as many Lambda
 tasks each reading their own part of a table on S3 do. The file is written in chunks of a set
 number of records, with a chunk manifest: a small Daf with one row per chunk, in chunk order.
-Row i is chunk i, so a reader takes it by position, with nothing to build. It gives the byte
-start and length of the chunk's records, their count, and with `chunk_key`, the first and last key.
+Row i is chunk i, so a reader takes it by position, with nothing to build. Its column `ranges`
+gives where the chunk's records lie, as a list of (start, stop) byte tuples, stop one past the end.
+It also gives their count, and with `chunk_key`, the first and last key.
 
 [`to_csv_file()`][daffodil.daf_convert._to_csv_file] with `chunk_rows` writes the manifest beside the file.
 [`from_csv_chunk()`][daffodil.daf_convert._from_csv_chunk] reads one chunk, from a path or any seekable file
 object, as smart_open gives for S3.
 
-The manifest never holds the header line. The reader takes it from the CSV itself, the bytes
-before chunk 0, so the columns always match the file. A chunk is then two small reads.
+The manifest never holds the header line. The reader takes it from the CSV itself, its first
+line, so the columns always match the file. A chunk is then two small reads.
+
+A written chunk is one run of records, so it has one range. A manifest built another way may give
+a chunk several ranges, one for each run of records it picks from anywhere in the CSV, as the
+ballots of one template. Each range is one read. So two manifests can give two views of one CSV,
+with no copy of it.
 
 ```pycon
 >>> # Write a table of orders in chunks of 2 records, then read chunk 1 alone.
