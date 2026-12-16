@@ -32,11 +32,20 @@ def test_select_irows_single_int():
     assert result.lol == [[2, 'b']]
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: src/daffodil/daf_select.py:882, a list of tuples matches no branch, so every row is returned")
-def test_select_irows_list_of_tuples_raises():
-    daf = Daf(cols=['id', 'age'], lol=[['p1', 34], ['p2', 52], ['p3', 27]])
+def test_select_irows_list_of_tuples_as_ranges():
+    daf = Daf(cols=['id', 'age'], lol=[['p1', 34], ['p2', 52], ['p3', 27], ['p4', 61]])
+    assert daf.select_irows([(0, 1), (2, 4)]).col('id') == ['p1', 'p3', 'p4']
+    assert daf.select_irows([(0, 1), (2, 4)], inverse=True).col('id') == ['p2']
+    assert daf.select_irows([range(0, 1), (3, 4)]).col('id') == ['p1', 'p4']
+    assert daf.select_irows([(0, 2), (1, 3)]).col('id') == ['p1', 'p2', 'p2', 'p3']
+
+
+def test_select_irows_list_of_other_things_raises():
+    daf = Daf(cols=['id', 'age'], lol=[['p1', 34], ['p2', 52]])
     with pytest.raises(TypeError):
-        daf.select_irows([(0, 1), (2, 3)])
+        daf.select_irows(['p1', 'p2'])
+    with pytest.raises(TypeError):
+        daf.select_irows([[0, 1]])
 
 
 def test_select_irows_int_invert_does_not_mutate_original():

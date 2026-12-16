@@ -802,15 +802,20 @@ def _select_irows(self: 'Daf', irows: slice | int | T_li | range | T_lor | Itera
     is True, which keeps all the rows. The keyfield, dtypes and column names carry over.
 
     Args:
-        irows: A position, a slice, a range, a list of positions, or a list of ranges.
+        irows: A position, a slice, a range, a list of positions, a list of ranges, or a list of (start, stop) tuples.
         inverse: If True, drop the selected rows and keep the others.
         invert: The old name of `inverse`, still accepted.
+
+    A (start, stop) tuple in a list is taken as a range, with stop one past the end, as in a slice.
+    It is the form a list of ranges takes when written to a CSV and read back. Only this method reads
+    tuples so. In brackets, as `daf[(k1, k2), :]`, a tuple is a range of keys.
 
     Returns:
         The new Daf.
 
     Raises:
         IndexError: A single position is out of range.
+        TypeError: A list holds something other than positions, ranges or tuples.
 
     Examples:
         Create a small Daf of people:
@@ -863,6 +868,18 @@ def _select_irows(self: 'Daf', irows: slice | int | T_li | range | T_lor | Itera
         | id |  city  | age |
         | -: | -----: | --: |
         |  2 | Austin |  52 |
+        |  3 | Boston |  27 |
+        <BLANKLINE>
+        %% daf rows=2; cols=3; keyfield='id'; name=''
+        <BLANKLINE>
+
+        Select rows by a list of (start, stop) tuples, each taken as a range:
+
+        >>> daf.select_irows([(0, 1), (2, 3)])
+        <BLANKLINE>
+        | id |  city  | age |
+        | -: | -----: | --: |
+        |  1 | Denver |  34 |
         |  3 | Boston |  27 |
         <BLANKLINE>
         %% daf rows=2; cols=3; keyfield='id'; name=''
@@ -930,12 +947,16 @@ def _select_irows(self: 'Daf', irows: slice | int | T_li | range | T_lor | Itera
                     irows_iter = irows_li
                 row_sliced_lol = [self.lol[i] for i in range(len(self.lol)) if i not in irows_iter]
 
-        elif daf_utils.is_list_of_type(irows, range):
-            rows_lor = cast(T_lor, irows)    # just a name change
+        elif daf_utils.is_list_of_type(irows, (range, tuple)):
+            # A (start, stop) tuple is taken as the range it names.
+            rows_lor: T_lor = [irange if isinstance(irange, range) else range(*irange) for irange in irows]
             if not inverse:
                 row_sliced_lol = [self.lol[i] for irange in rows_lor for i in irange]
             else:
                 row_sliced_lol = [self.lol[i] for i in range(len(self.lol)) if not any(i in r for r in rows_lor)]
+
+        else:
+            raise TypeError(f"select_irows(): a list must hold positions, ranges or (start, stop) tuples, not {type(irows[0]).__name__}.")
 
     elif irows and isinstance(irows, (range, Iterable)):
         irows_ii = cast(Iterable[int], irows)
