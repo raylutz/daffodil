@@ -32,6 +32,13 @@ def test_select_irows_single_int():
     assert result.lol == [[2, 'b']]
 
 
+@pytest.mark.xfail(strict=True, reason="BUG: src/daffodil/daf_select.py:882, a list of tuples matches no branch, so every row is returned")
+def test_select_irows_list_of_tuples_raises():
+    daf = Daf(cols=['id', 'age'], lol=[['p1', 34], ['p2', 52], ['p3', 27]])
+    with pytest.raises(TypeError):
+        daf.select_irows([(0, 1), (2, 3)])
+
+
 def test_select_irows_int_invert_does_not_mutate_original():
     daf = Daf(lol=[[1, 'a'], [2, 'b'], [3, 'c']], cols=['id', 'name'])
     original_lol_id = id(daf.lol)
