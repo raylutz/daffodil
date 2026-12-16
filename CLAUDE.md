@@ -8,6 +8,11 @@ whose masters are in the repo common, at /home/ubuntu/common/rules. It also link
 Never copy them into this repo. The top of common.md explains how a change is made.
 If a symlink is broken or the rules are missing from context, tell Ray.
 
+## Duties
+
+The thread's standing jobs are in `notes/duties/daffodil__duties.md`. Read it at startup, after each
+compaction and on each wake.
+
 # Daffodil
 
 Daffodil is a small, fast, pure-Python library for 2-D data tables. The main class is Daf.
