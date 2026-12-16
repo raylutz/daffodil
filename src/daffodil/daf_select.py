@@ -949,7 +949,7 @@ def _select_irows(self: 'Daf', irows: slice | int | T_li | range | T_lor | Itera
 
         elif daf_utils.is_list_of_type(irows, (range, tuple)):
             # A (start, stop) tuple is taken as the range it names.
-            rows_lor: T_lor = [irange if isinstance(irange, range) else range(*irange) for irange in irows]
+            rows_lor: T_lor = [irange if isinstance(irange, range) else range(*cast(Tuple[int, int], irange)) for irange in cast(list, irows)]
             if not inverse:
                 row_sliced_lol = [self.lol[i] for irange in rows_lor for i in irange]
             else:
