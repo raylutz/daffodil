@@ -1008,6 +1008,7 @@ def _joint_apply(
     - A list of names makes those tables required, and the others optional. A key is combined only
       if every required table has it, in the order of the first table named. An optional table adds
       its row where it has the key, and None where it does not. It never keeps a key from being combined.
+      Its rows whose key is not combined go to its residue.
     - An empty list combines every key of every table, in the order of the first table it is in.
       Every row reaches the function, which decides what each key gives, and there are no residues.
 
@@ -1030,11 +1031,14 @@ def _joint_apply(
     seen, as `from_lod()` gives them. A row without a column has NULL there. An output has no
     keyfield. Set one with `set_keyfield()`.
 
-    The residues are made here, not by the function. Each required table has one: its rows whose key
-    another required table lacks. A residue is a selection of its own table, in its own columns, as
-    `select_records()` gives, so its rows are shared with the table. An optional table has no residue.
-    With two required tables and no optional ones, the result is the same as `join_with_residue()`,
-    with the joined rows made by the function.
+    The residues are made here, not by the function. Each table has one: its rows whose key was not
+    combined, since some required table lacks it. So no row leaves without notice, an optional
+    table's included. The required tables come first, in the order of `required`, then the optional
+    ones, in the order of `tables_klodaf`. A residue is a selection of its own table, in its own columns,
+    as `select_records()` gives, so its rows are shared with the table. With two required tables and
+    no optional ones, the result is the same as `join_with_residue()`, with the joined rows made by
+    the function. The caller decides what a residue means. To have the function decide for every
+    row instead, give `required=[]`.
 
     Neither table is changed. A SqlDaf among the tables makes the whole call run as
     [`SqlDaf.joint_apply()`][daffodil.sqldaf_apply._joint_apply], with SqlDaf results.
@@ -1045,7 +1049,7 @@ def _joint_apply(
         required: The names of the tables a key must be in. None makes every table required. An empty list combines every key.
 
     Returns:
-        The outputs, by name, in the order first written, and the residues, by the name of each required table.
+        The outputs, by name, in the order first written, and the residues, by the name of each table.
 
     Raises:
         ValueError: No table is given, a table has no keyfield, or a name in `required` is not a table.
@@ -1133,7 +1137,7 @@ def _joint_apply(
         %% daf rows=1; cols=3; keyfield='id'; name=''
         <BLANKLINE>
 
-        Add notes as an optional table. Its row is None where it lacks the key, and it has no residue:
+        Add notes as an optional table. Its row is None where it lacks the key:
 
         >>> def with_note(key, rows_klokla):
         ...     note = rows_klokla['notes']
@@ -1150,7 +1154,12 @@ def _joint_apply(
         %% daf rows=2; cols=2; keyfield=''; name=''
         <BLANKLINE>
         >>> list(residues_klodaf.keys())
-        ['people', 'visits']
+        ['people', 'visits', 'notes']
+
+        Each note whose person is not in both required tables goes to the residue of notes. Here there are none:
+
+        >>> len(residues_klodaf['notes'])
+        0
 
         Write to several outputs, a list of rows to one, or nothing at all for a key:
 
@@ -1232,10 +1241,10 @@ def _joint_apply(
             rows_la.append(None if irow is None else daf.lol[irow])
         _collect_outputs(func(key, rows_maker.make(rows_la)), rows_by_output)
 
-    # ---- The outputs, and a residue for each required table
+    # ---- The outputs, and a residue for each table
     outputs_klodaf: 'T_klodaf' = KeyedList({out_name: Daf.from_lod(rows_ls) for out_name, rows_ls in rows_by_output.items()})
     residues_klodaf: 'T_klodaf' = KeyedList({name: tables_klodaf[name].select_records(combined_keys_ls, inverse=True, silent_error=True)
-                                             for name in required_ls})
+                                             for name in _residue_names(tables_klodaf, required_ls)})
     return outputs_klodaf, residues_klodaf
 
 
@@ -1248,6 +1257,13 @@ def _joint_tables(tables_klodaf: Any) -> None:
     for name, table in tables_klodaf.items():
         if not table.keyfield:
             raise ValueError(f"joint_apply(): the table {name!r} has no keyfield. Each table is matched by its keyfield.")
+
+
+def _residue_names(tables_klodaf: Any, required_ls: T_ls) -> List[str]:
+    """ The tables of `joint_apply()` that have a residue: the required ones, then the optional ones. None with none required. """
+    if not required_ls:
+        return []
+    return required_ls + [name for name in tables_klodaf.keys() if name not in required_ls]
 
 
 def _required_names(tables_klodaf: Any, required: 'T_ls | None') -> List[str]:

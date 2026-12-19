@@ -728,15 +728,24 @@ def test_joint_apply_combines_keys_every_required_table_has_in_the_first_tables_
     outputs, residues = Daf.joint_apply(tables, _flag, required)
     assert outputs['full'].lol == [['p1', 0, ''], ['p2', 1, 'moved']]
     assert {name: residues[name].keys() for name in residues.keys()} == \
-        {'people': ['p3', 'p4'], 'visits': ['p4', 'p9'], 'pay': ['p8']}
+        {'people': ['p3', 'p4'], 'visits': ['p4', 'p9'], 'pay': ['p8'], 'notes': ['p7']}
 
 
-def test_joint_apply_optional_table_never_drops_a_key_and_has_no_residue():
+def test_joint_apply_optional_table_never_drops_a_key_and_keeps_its_unmatched_rows():
+    """ A note for p7, in no required table, reaches no function call, so it goes to the residue of notes. """
     tables, required = _joint_tables_klodaf()
     seen = []
     outputs, residues = Daf.joint_apply(tables, lambda key, rows: seen.append((key, rows['notes'] and rows['notes'].to_dict())), required)
     assert seen == [('p1', None), ('p2', {'id': 'p2', 'note': 'moved'})]
-    assert len(outputs) == 0 and list(residues.keys()) == ['people', 'visits', 'pay']
+    assert len(outputs) == 0 and list(residues.keys()) == ['people', 'visits', 'pay', 'notes']
+    assert residues['notes'].lol == [['p7', 'new']]
+
+
+def test_joint_apply_residues_list_required_tables_in_their_order_then_optional_ones():
+    tables, required = _joint_tables_klodaf()
+    outputs, residues = Daf.joint_apply(tables, lambda key, rows: None, ['pay', 'people'])
+    assert list(residues.keys()) == ['pay', 'people', 'visits', 'notes']
+    assert residues['visits'].keys() == ['p4', 'p9'] and residues['notes'].keys() == ['p7']
 
 
 def test_joint_apply_two_required_tables_match_join_with_residue():

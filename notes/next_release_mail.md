@@ -2,3 +2,5 @@
 
 Items to include when the next version is released. Clear this list once the mail is sent.
 The list was last cleared on 2026-11-11, when 0.11.0 was mailed, with 0.10.0.
+
+- `joint_apply()` gives an optional table a residue too: its rows whose key was not combined, since some required table lacks it. The residues list the required tables first, in the order of `required`, then the optional ones. A call with every table required, as full_bif's, is unchanged. Q354.

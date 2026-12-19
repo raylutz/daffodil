@@ -1836,7 +1836,7 @@ def _joint_apply(
         required: The names of the tables a key must be in. None makes every table required. An empty list combines every key.
 
     Returns:
-        The outputs, by name, in the order first written, and the residues, by the name of each required table.
+        The outputs, by name, in the order first written, and the residues, by the name of each table.
 
     Raises:
         ValueError: No table is given, a table has no keyfield, or a name in `required` is not a table.
@@ -1889,7 +1889,7 @@ def _joint_apply(
         | p1 |            0 |       |
         | p2 |            1 | moved |
         <BLANKLINE>
-        %% sdaf rows=2; cols=3; keyfield=''; name='daf_tmp_joined_v4'
+        %% sdaf rows=2; cols=3; keyfield=''; name='daf_tmp_joined_v5'
         <BLANKLINE>
 
         Each required table keeps, as its residue, the rows whose key the other lacks:
@@ -1997,7 +1997,7 @@ def _joint_apply(
                            f'SELECT {key_sql(required_ls[0])} FROM {" ".join(keys_from_ls)}', keys_params)
         keys_sdaf: SqlDaf = base_sdaf._new_on_conn(keys_name, first_key, None, is_temp=True)
         residues_klodaf = KeyedList({name: tables_klodaf[name].select_records(keys_sdaf, inverse=True, silent_error=True)
-                                     for name in required_ls})
+                                     for name in daf_join._residue_names(tables_klodaf, required_ls)})
 
     # ---- The function for each combined key, and the outputs written a batch at a time
     writers_da: Dict[str, _JointOutput] = {}

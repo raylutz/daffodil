@@ -3784,6 +3784,7 @@ def test_joint_apply_sqldaf_required_lists_match_daf():
         assert sql_out['o'].to_daf().lol == daf_out['o'].lol, required
         assert [sql_res[n].to_daf().lol for n in sql_res.keys()] == [daf_res[n].lol for n in daf_res.keys()], required
     assert daf_out['o'].lol == [['p2', 'people,visits,notes'], ['p1', 'people,visits']]
+    assert sql_res['notes'].to_daf().lol == [['p7', 'new']] and list(sql_res.keys()) == ['visits', 'people', 'notes']
 
 
 

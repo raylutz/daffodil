@@ -191,3 +191,16 @@ Ray agreed: the call matches rows_klokla.
   table index times 10**12 plus the row's order, then every table is left joined to them.
 - A name in required that is not a table raises ValueError.
 - Q349 is superseded by Q355. Q354, unmatched rows of an optional table, is still open.
+
+## A residue for each optional table, 2026-12-19, Q354 a
+
+Ray: an optional table's rows that match no combined key go to its own residue, so each table has one.
+The signature is unchanged, since residues_klodaf is already keyed by table name. What a residue means
+is the caller's choice. A caller who wants the function to decide for every row gives required=[].
+
+- The residues list the required tables in the order of required, then the optional tables in the order
+  of tables_klodaf. `_residue_names()` in daf_join.py gives the list to both forms.
+- A Daf selects the optional table's rows by the combined key list, as for the required ones. A SqlDaf
+  selects them by the TEMP table of combined keys it already builds. One more selection per optional table.
+- required=[] still has no residues, since every row reaches the function.
+- AuditEngine's full_bif call makes every table required, so its result is unchanged.
