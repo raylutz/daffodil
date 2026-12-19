@@ -204,3 +204,24 @@ is the caller's choice. A caller who wants the function to decide for every row 
   selects them by the TEMP table of combined keys it already builds. One more selection per optional table.
 - required=[] still has no residues, since every row reaches the function.
 - AuditEngine's full_bif call makes every table required, so its result is unchanged.
+
+## The SQL route form, measured per key, 2026-12-19, Q350
+
+Ray: the earlier comparison set a whole run against a per-key figure, on different work. Measure both
+forms on the same task and the same tables, per key, on a large table.
+
+Script: notes/scripts/bench_joint_apply_route.py. The task, as find_variants decides a ballot: audit and
+cvr required, flags optional. A key is a variant if its votes differ or flags has it, else a nonvariant.
+Each output row is the joined row. Each table's residue is counted. Both forms give the same counts.
+
+| Keys in audit | Python function per key | SQL CASE route |
+| ------------: | ----------------------: | -------------: |
+|       195,979 |      2.20 s, 11.2 us a key |  0.68 s, 3.5 us a key |
+|     1,568,281 |     21.39 s, 13.6 us a key | 10.09 s, 6.4 us a key |
+
+- The Python form stays near 13 us a key at any size.
+- The SQL form grows per key with size, likely as its route table and indexes outgrow the cache.
+  At 1.6 million keys it is about twice as fast, and saves about 11 s.
+- The SQL form needs the rule written in SQL. A rule SQL cannot say, as normalized JSON votes,
+  needs a Python function registered on the connection, which slows it.
+- Its interface, a route expression and a SELECT list per output, is not designed. Q371.
