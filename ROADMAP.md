@@ -3,11 +3,12 @@
 <pre>
     TODO
         Add ability to provide active tables with column sorting in HTML output derived from MD table spec.
-    
-        SQL extension Plan:
-            create base class for core operations.
-            use this to create daf_sql class to handle sql functionality.
-            extend daffodil methods to handle sql tables with similar syntax.
+            From GitHub issue #17, 2025-09-26, closed 2026-12-19 with the plan kept here.
+            A table is rendered to Markdown first, so it can go into a larger Markdown report, and then
+            to HTML. Controls for client-side JS would ride in the Markdown as JSON in an HTML comment,
+            like the %TABLE{ ... } controls of Foswiki. They set the rendering engine, which columns
+            sort, the first sort, paging, etc. Class and instance attributes of Daf would set them.
+            When the report is rendered, the controls let the engine render the active table.
     
         Consider method adjust_cols(select_cols, drop_cols, add_cols_dtypes, default_val) which would make a single pass through the
             table to select (keep), drop, or add columns. This can improve performance by avoiding creating a new
