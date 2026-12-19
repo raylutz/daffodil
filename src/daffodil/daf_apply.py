@@ -2371,6 +2371,9 @@ def _reduce(
 
     To reduce part of the table, select the rows or columns first, or give `cols`.
 
+    Python's `functools.reduce()` also works on a Daf, since iterating a Daf gives each row
+    as a dict. For a sum of several columns, this method is two to three times faster.
+
     Args:
         func: The reduction function. For example `Daf.sum_da`.
         by: `row`, `col`, `table` or `sparse_row`.
