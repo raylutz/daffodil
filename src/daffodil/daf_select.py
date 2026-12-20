@@ -50,6 +50,10 @@ def _set_irows_icols(self: 'Daf',
         a dict            sets a row. The cells of columns that the dict lacks become NULL.
         a Daf             is copied as a block, from its top left corner.
 
+    An int for both `irows` and `icols` picks one cell, which takes the value whole,
+    a list, dict or Daf included. A list or range of one item is a range, so a list
+    of one item spreads along it, and a dict sets the row.
+
     Nothing is checked, and no error is raised for a size mismatch. A smaller source
     fills the top left of the selection and leaves the rest. A larger one fills the
     selection and the extra values are ignored. Check the sizes first if it matters.
@@ -110,6 +114,7 @@ def _set_irows_icols(self: 'Daf',
 
             mutates existing daf
         """
+    is_one_cell: bool = type(irows) is int and type(icols) is int     # one cell takes the value whole.
     if icols is None:
         icols = []
     if irows is None:
@@ -163,15 +168,12 @@ def _set_irows_icols(self: 'Daf',
         irow = irows[0]
         icol = icols[0]
 
-        if isinstance(value, dict):
+        if is_one_cell:
+            self.lol[irow][icol] = value
+        elif isinstance(value, dict):
             self.assign_record_irow(irow, record=value)
         elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)) and len(value) == 1:
-            # frequently, we will have a list generated from a selection of a column, and it it has only one value
-            # it needs to be entered in the array location, but not as a list.
-            # place a list with only one item in a cell can't be done this way:
-
-            # my_daf[0,0] = [4]   # this will insert 4 not [4]
-
+            # A range of one cell, as [0] or 0:1, spreads a list of one item along it.
             self.lol[irow][icol] = value[0]
         else:
             self.lol[irow][icol] = value

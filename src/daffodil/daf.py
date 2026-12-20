@@ -126,10 +126,6 @@ NULL = ''                       # instead of var == '' use var is NULL
 # define a sentinel object to express a missing item where None is a valid value.
 from daffodil.lib.daf_utils import _MISSING
 
-# Values that the single-cell fast path of __setitem__ stores as they are.
-# Any other value, such as a dict, a list or a Daf, takes the general path.
-_PLAIN_VALUE_TYPES = (int, float, str, bool)
-
 def _uncountable_message(funcname: str, col: str, val: Any) -> str:
     """ The message for a value that cannot be counted. Internal, for count_values_da() and count_values_kl(). """
     return (f"{funcname}(): column {col!r} holds a {type(val).__name__}, which cannot be counted. "
@@ -2842,6 +2838,11 @@ class Daf:
         columns are not in the dict become NULL. See `set_irows_icols()` for what
         happens when the source and the selection differ in size.
 
+        One cell, picked by an int or a key for the row and an int or a name for the
+        column, takes the value whole. A list, a dict or a Daf is stored in the cell as it
+        is, a list of one item included. A slice or a list selector is a range, even of one
+        item, so `my_daf[0:1, 'v'] = [7]` spreads the list along it and stores 7.
+
         A `str` or `bytes` is one value, not a list of characters, so
         `my_daf[:, 'v'] = 'xyz'` sets every row of `v` to `xyz`. A list assigned to
         several whole rows is copied, so each row has its own list.
@@ -2922,6 +2923,19 @@ class Daf:
             %% daf rows=3; cols=3; keyfield='id'; name=''
             <BLANKLINE>
 
+            **A list or dict in one cell.** One cell takes the value whole, even a list of one item:
+
+            >>> daf['a1', 'item'] = ['pen']
+            >>> daf['b2', 'item'] = {'color': 'blue'}
+            >>> daf[:2, 'item'].to_list()
+            [['pen'], {'color': 'blue'}]
+
+            A range of one row spreads the list along it instead:
+
+            >>> daf[0:1, 'item'] = ['pen']
+            >>> daf[0, 'item'].to_value()
+            'pen'
+
             **Several rows and columns,** from one value:
 
             >>> daf[['a1', 'b2'], ['item']] = 'pen'
@@ -2945,9 +2959,10 @@ class Daf:
             >>> daf.set_keyfield(daf.keyfield).select_record('c9')
             {'id': 'c9', 'item': 'pad', 'qty': 7}
         """
-        # One cell and a plain value: write it into lol directly.
-        # The general path below does the same for this case, after parsing the selectors.
-        if type(slice_spec) is tuple and len(slice_spec) == 2 and type(value) in _PLAIN_VALUE_TYPES:
+        # One cell, picked by an int or key and an int or name: the value goes into it whole,
+        # a list, dict or Daf included. A slice or a list selector is a range, even of one item,
+        # and takes the general path below.
+        if type(slice_spec) is tuple and len(slice_spec) == 2:
             # Any, since mypy does not narrow on the `type(x) is int` checks below.
             row_spec, col_spec = cast(Tuple[Any, Any], slice_spec)
             row_type = type(row_spec)

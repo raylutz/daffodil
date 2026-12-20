@@ -46,16 +46,38 @@ def test_setitem_single_cell_scalar():
     assert daf.lol == [[99, 2], [3, 4]]
 
 
-def test_setitem_single_cell_dict_value():
+def test_setitem_single_cell_dict_value_goes_into_the_cell():
     daf = Daf(lol=[[1, 2], [3, 4]], cols=['a', 'b'])
     daf[0, 0] = {'a': 7, 'b': 8}
-    assert daf.lol == [[7, 8], [3, 4]]
+    assert daf.lol == [[{'a': 7, 'b': 8}, 2], [3, 4]]
 
 
-def test_setitem_single_cell_single_item_list_unwraps():
+def test_setitem_single_cell_single_item_list_goes_into_the_cell():
     daf = Daf(lol=[[1, 2], [3, 4]], cols=['a', 'b'])
     daf[0, 0] = [55]
-    assert daf.lol == [[55, 2], [3, 4]]
+    assert daf.lol == [[[55], 2], [3, 4]]
+
+
+def test_setitem_single_cell_by_key_and_name_takes_a_daf_whole():
+    daf = Daf(lol=[['r1', 1], ['r2', 2]], cols=['key', 'a'], keyfield='key')
+    inner_daf = Daf(lol=[[5]], cols=['x'])
+    daf['r2', 'a'] = inner_daf
+    assert daf.lol[1][1] is inner_daf
+
+
+def test_setitem_range_of_one_cell_spreads_a_single_item_list():
+    """ A slice or a list selector is a range, even of one item, so the list's item is stored. """
+    daf = Daf(lol=[['r1', 1], ['r2', 2]], cols=['key', 'a'], keyfield='key')
+    daf[0:1, 'a'] = [7]
+    daf[[1], 'a'] = [8]
+    assert daf.lol == [['r1', 7], ['r2', 8]]
+
+
+def test_set_irows_icols_two_ints_is_one_cell_and_takes_the_value_whole():
+    daf = Daf(lol=[[1, 2], [3, 4]], cols=['a', 'b'])
+    daf.set_irows_icols(1, 1, [4])
+    daf.set_irows_icols([0], [0], [9])
+    assert daf.lol == [[9, 2], [3, [4]]]
 
 
 # --- multiple rows, no column selection ---
@@ -184,14 +206,12 @@ def test_cell_fast_returns_self() -> None:
 
 
 @pytest.mark.parametrize('value', [[4], ('q',), {'A': 9}, None, [1, 2]], ids=repr)
-def test_other_values_take_the_general_path(value: Any) -> None:
-    """ A one-item list stores its item, a dict sets fields by name; as before. """
-    fast_daf    = _tables()[0]
-    general_daf = _tables()[0]
-    fast    = _outcome(lambda: fast_daf.__setitem__(('r2', 'A'), value))
-    general = _outcome(lambda: _general_path(general_daf, ('r2', 'A'), value))
-    assert fast == general
-    assert fast_daf.lol == general_daf.lol
+def test_one_cell_takes_any_value_whole(value: Any) -> None:
+    """ One cell, by key and name, stores a list, tuple, dict or None as it is. """
+    daf = _tables()[0]
+    daf['r2', 'A'] = value
+    assert daf.lol == [['r1', 10, 100], ['r2', value, 200], ['r3', 30, 300]]
+    assert daf.lol[1][1] is value
 
 
 def test_cell_fast_values() -> None:

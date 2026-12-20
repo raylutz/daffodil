@@ -582,6 +582,9 @@ def test_dict_and_list_cells_are_stored_as_their_csv_text():
     cells_sdaf.append({'id': 'b2', 'cv': {'y': 1}, 'ls': []})
     cells_sdaf.extend([{'id': 'c3', 'cv': {'b': True}, 'ls': ['q']}])
     cells_sdaf['b2', 'cv'] = {'y': 9}
+    cells_sdaf['b2', 'ls'] = ['q']
+    assert cells_sdaf.select_record('b2')['ls'] == "['q']"
+    cells_sdaf['b2', 'ls'] = []
     cells_sdaf.concat(Daf(cols=['id', 'cv', 'ls'], lol=[['d4', {'w': 1}, [0]]]))
     assert cells_sdaf.to_daf().apply_dtypes().lol == [
             ['a1', {'x': 2}, [1, 'two']], ['b2', {'y': 9}, []], ['c3', {'b': True}, ['q']], ['d4', {'w': 1}, [0]]]
@@ -3126,7 +3129,6 @@ WRITE_OPS: list = [
     lambda daf: daf.update_record_krow('c', {'n': ''}),
     lambda daf: daf.update_record_krow('a', None),
     lambda daf: daf.__setitem__(('b', 'v'), 'Q'),
-    lambda daf: daf.__setitem__(('b', 'v'), ['L']),
     lambda daf: daf.__setitem__((slice(None), 'n'), [7, 8, 9]),
     lambda daf: daf.__setitem__((slice(None), 'n'), [7]),
     lambda daf: daf.__setitem__((slice(None), 'n'), [7, 8, 9, 10]),

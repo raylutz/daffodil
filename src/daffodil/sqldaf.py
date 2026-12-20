@@ -2910,7 +2910,7 @@ class SqlDaf(Daf):
 
         These forms are supported:
 
-        - `sdaf[key, col] = value` sets one cell. A list of one value gives that value, as in a Daf.
+        - `sdaf[key, col] = value` sets one cell. A list or dict is stored in it whole, as in a Daf.
         - `sdaf[key] = row` sets the whole row with that key, from a dict or a list. Columns the
           row lacks become Python NULL, so a dict without the keyfield empties the key, which
           raises ValueError.
@@ -3044,8 +3044,6 @@ class SqlDaf(Daf):
         else:
             if cols_sel not in self.hd:
                 raise KeyError(cols_sel)
-            if isinstance(value, (list, tuple)) and len(value) == 1:
-                value = value[0]
             values_da = {cols_sel: value}
         table, _ref_col, scope_sql, scope_params = self._update_scope()
         set_sql: str = ', '.join(f'{quote_name(col)} = ?' for col in values_da)
