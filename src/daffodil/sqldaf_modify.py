@@ -1098,9 +1098,9 @@ def _apply_to_col(self: 'SqlDaf', col: str, func: Callable, **kwargs: Any) -> 'S
 
         If the function raises, nothing changes:
 
-        >>> people_sdaf.apply_to_col('height', lambda height: 1 / (height - 1.68))
+        >>> people_sdaf.apply_to_col('height', lambda height: int(str(height)))
         Traceback (most recent call last):
-        ZeroDivisionError: float division by zero
+        ValueError: invalid literal for int() with base 10: '1.68'
         >>> people_sdaf
         <BLANKLINE>
         | id | height |

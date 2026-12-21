@@ -14,7 +14,7 @@ files, building records, cleaning, reshaping, and writing them out again.
 pip install daffodil
 ```
 
-Python 3.10 or later. The table code is pure Python. pandas, NumPy and a few other packages
+Python 3.11 or later. The table code is pure Python. pandas, NumPy and a few other packages
 are needed only for the features that use them. See [Install](guide/getting-started.md#install).
 
 ## Quick start

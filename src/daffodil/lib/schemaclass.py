@@ -13,6 +13,7 @@ schema descriptor by consuming code.
 
 import copy
 import typing
+import inspect
 from typing import Dict, Any, List, TypeVar, Protocol   # noqa: F401
 from ..keyedlist import KeyedList
 from . import daf_utils
@@ -71,7 +72,7 @@ def schemaclass(cls: type[T]) -> type[T]:
             continue
 
         merged_ann.update(
-            base_cls.__dict__.get("__annotations__", {})    # not getattr: before Python 3.10 that finds the base's.
+            inspect.get_annotations(base_cls)               # this class's own. Python 3.14 keeps none in __dict__.
         )
 
     ann = merged_ann

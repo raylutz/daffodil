@@ -18,7 +18,7 @@ SQLite 3.37.2, and the Python 3.12 of Ubuntu 24.04 has 3.45. Check yours with
 `python -c "import sqlite3; print(sqlite3.sqlite_version)"`.
 
 An older SQLite raises RuntimeError when SqlDaf first opens a file. Then use a Python with a newer
-one. Every Python that uv installs has SQLite 3.53, from 3.10 to 3.13, as in `uv python install 3.12`.
+one. Every Python that uv installs has SQLite 3.53, from 3.11 to 3.14, as in `uv python install 3.12`.
 
 SQLite must not be loaded twice in one process with the same file open in both, or file locks
 can be lost. So code that opens SqlDaf's files should use Python's own `sqlite3` too, not a

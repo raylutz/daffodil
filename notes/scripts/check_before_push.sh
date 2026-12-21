@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the checks that CI runs, before a push to main. A push to main runs nothing on GitHub.
-# The tests, the doctests and the Guide examples on Python 3.10, 3.11, 3.12 and 3.13, then mypy and the strict docs build.
-# mypy checks for Python 3.10, as pyproject.toml sets, so it runs once.
+# The tests, the doctests and the Guide examples on Python 3.11, 3.12, 3.13 and 3.14, then mypy and the strict docs build.
+# mypy checks for Python 3.11, as pyproject.toml sets, so it runs once.
 # Like CI, each Python gets an environment from `uv sync` with the lock file. The environments
 # are kept in ~/.cache/daffodil-check and reused. Stops at the first failure.
 # Usage, from anywhere:   bash notes/scripts/check_before_push.sh
@@ -26,7 +26,7 @@ run_step() {
     echo "== $label: $(echo "$out" | tail -1)"
 }
 
-for py in 3.10 3.11 3.12 3.13; do
+for py in 3.11 3.12 3.13 3.14; do
     export UV_PROJECT_ENVIRONMENT="$ENV_ROOT/py$py"
     uv sync -q --python "$py"
     run_step "Python $py: tests   " uv run --python "$py" pytest -q -p no:cacheprovider

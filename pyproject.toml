@@ -10,7 +10,7 @@ authors = [
 ]
 description = "Daffodil provides lightweight and fast 2-D dataframes"
 readme = { file = "README.md", content-type = "text/markdown" }
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 license = {text = "MIT"}
 classifiers = [
@@ -65,7 +65,7 @@ dev = [
 python-preference = "only-managed"
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 
 [[tool.mypy.overrides]]
 module = ["boto3", "botocore.*", "markdown"]      # optional packages, not in the dev tools

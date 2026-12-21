@@ -6,7 +6,7 @@
 pip install daffodil
 ```
 
-Daffodil needs Python 3.10 or later. The table code is pure Python. Installing it also
+Daffodil needs Python 3.11 or later. The table code is pure Python. Installing it also
 installs two small pure-Python packages: Markdown, and xlsx2csv for Excel files.
 
 Some features need another package, which is not installed with daffodil:
