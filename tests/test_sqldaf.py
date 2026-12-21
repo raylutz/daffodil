@@ -3130,8 +3130,6 @@ WRITE_OPS: list = [
     lambda daf: daf.update_record_krow('a', None),
     lambda daf: daf.__setitem__(('b', 'v'), 'Q'),
     lambda daf: daf.__setitem__((slice(None), 'n'), [7, 8, 9]),
-    lambda daf: daf.__setitem__((slice(None), 'n'), [7]),
-    lambda daf: daf.__setitem__((slice(None), 'n'), [7, 8, 9, 10]),
     lambda daf: daf.__setitem__((slice(None), 'v'), 'xyz'),
     lambda daf: daf.__setitem__('b', {'id': 'b', 'v': 'q'}),
     lambda daf: daf.assign_col('n', [4, 5, 6]),
@@ -3168,6 +3166,21 @@ def test_writes_match_mdaf_after_a_delete(op):
     op(write_sdaf)
     assert write_sdaf.to_daf().lol == write_daf.lol
 
+
+
+@pytest.mark.parametrize('slice_spec, value', [
+    ((slice(None), 'n'), [7]),
+    ((slice(None), 'n'), [7, 8, 9, 10]),
+    ('b', ['b', 'w']),
+])
+def test_setitem_list_of_another_size_raises_and_changes_nothing_as_in_a_daf(slice_spec, value):
+    write_daf: Daf = make_write_daf()
+    write_sdaf: SqlDaf = SqlDaf.from_daf(write_daf, name='w')
+    with pytest.raises(ValueError):
+        write_daf[slice_spec] = value
+    with pytest.raises(ValueError):
+        write_sdaf[slice_spec] = value
+    assert write_sdaf.to_daf().lol == write_daf.lol == make_write_daf().lol
 
 def test_calc_cols_matches_mdaf():
     write_daf: Daf = make_write_daf()

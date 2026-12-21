@@ -11,7 +11,7 @@ if _LOG:
             if (type(slice_spec) is tuple and len(slice_spec) == 2
                     and isinstance(slice_spec[0], (int, str)) and isinstance(slice_spec[1], (int, str))
                     and isinstance(value, (list, tuple, dict, Daf))):
-                frames = [f for f in traceback.extract_stack()[:-1] if '/daffodil/' not in f.filename]
+                frames = [f for f in traceback.extract_stack()[:-1] if '/src/daffodil/' not in f.filename]
                 site = frames[-1] if frames else None
                 where = f'{site.filename}:{site.lineno}: {site.line}' if site else '?'
                 _seen[(where, type(value).__name__, len(value))] += 1

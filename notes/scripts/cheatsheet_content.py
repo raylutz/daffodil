@@ -80,9 +80,12 @@ SECTIONS = [
         ("daf[:, 'qty'] = 0", 'a column, one value'),
         ("daf[0] = ['a1', 'pen', 'x', 5]", 'a row, from a list'),
         ("daf[0] = {'id': 'a1', 'qty': 5}", 'a row, by name; the columns it lacks become NULL'),
+        ("daf[0:2, ['g', 'qty']] = [['y', 4], ['x', 9]]", 'a block, one list for each row'),
         ("daf.update_record_krow('b2', {'qty': 4})", 'some cells of the row with this key. An int is a key here'),
         ("daf.update_record_irow(1, {'qty': 4})", 'some cells of the row at this position'),
-    ], []),
+    ], [
+        'A list or a Daf must have the size of what it sets, or it raises ValueError and changes nothing. One cell takes a list whole.',
+    ]),
 
     ('Build in a loop', [
         ("daf.append({'id': 'e5', 'qty': 2})", 'a dict, placed by name'),

@@ -316,30 +316,6 @@ def test_set_irows_icols_none_irows_is_noop():
     assert daf.lol == [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
 
 
-def test_set_irows_icols_short_column_list_fills_what_fits():
-    daf = _daf3()
-    daf.set_irows_icols([0, 1, 2], 1, [100])
-    assert daf.lol == [[1, 100, 3], [4, 5, 6], [7, 8, 9]]
-
-
-def test_set_irows_icols_long_column_list_ignores_extra():
-    daf = _daf3()
-    daf.set_irows_icols([0, 1], 1, [100, 200, 300])
-    assert daf.lol == [[1, 100, 3], [4, 200, 6], [7, 8, 9]]
-
-
-def test_set_irows_icols_short_row_list_fills_what_fits():
-    daf = _daf3()
-    daf.set_irows_icols([0, 1], [0, 1], [100])
-    assert daf.lol == [[100, 2, 3], [100, 5, 6], [7, 8, 9]]
-
-
-def test_set_irows_icols_long_row_list_ignores_extra():
-    daf = _daf3()
-    daf.set_irows_icols([0, 1], [0, 1], [100, 200, 300])
-    assert daf.lol == [[100, 200, 3], [100, 200, 6], [7, 8, 9]]
-
-
 def test_set_irows_icols_single_row_from_daf():
     daf = _daf3()
     daf.set_irows_icols(0, None, Daf(lol=[[10, 20, 30]], cols=['a', 'b', 'c']))
@@ -351,12 +327,6 @@ def test_set_irows_icols_multi_row_from_daf():
     daf = _daf3()
     daf.set_irows_icols([0, 1], None, Daf(lol=[[10, 20, 30], [40, 50, 60]], cols=['a', 'b', 'c']))
     assert daf.lol == [[10, 20, 30], [40, 50, 60], [7, 8, 9]]
-
-
-def test_set_irows_icols_fewer_daf_rows_fills_what_fits():
-    daf = _daf3()
-    daf.set_irows_icols([0, 1], None, Daf(lol=[[10, 20, 30]], cols=['a', 'b', 'c']))
-    assert daf.lol == [[10, 20, 30], [4, 5, 6], [7, 8, 9]]
 
 
 def test_set_irows_icols_single_cell_keeps_daf_object():
@@ -379,16 +349,89 @@ def test_setitem_block_from_daf():
     assert daf.lol == [[100, 200, 3], [300, 400, 6], [7, 8, 9]]
 
 
-def test_setitem_block_from_larger_daf_copies_top_left():
-    daf = _daf3()
-    daf[0:2, 0:2] = Daf(lol=[[10, 20, 30], [40, 50, 60], [70, 80, 90]], cols=['x', 'y', 'z'])
-    assert daf.lol == [[10, 20, 3], [40, 50, 6], [7, 8, 9]]
+# --- set_irows_icols: a list or Daf must have the size of the selection
+
+SIZE_MISMATCH_WRITES: list = [
+    ([0, 1, 2], 1, [100]),                                          # short list along a column
+    ([0, 1], 1, [100, 200, 300]),                                   # long list along a column
+    (0, [0, 1, 2], [100, 200]),                                     # short list along a row
+    ([0, 1], [0, 1], [100]),                                        # flat list shorter than a row
+    ([0, 1], [0, 1], [100, 200, 300]),                              # flat list longer than a row
+    ([0, 1], [0, 1], [[100, 200]]),                                 # too few lists
+    ([0, 1], [0, 1], [[100, 200], [300]]),                          # a list shorter than a row
+    ([0, 1], None, ['x', 1]),                                       # whole rows, flat list too short
+    (0, None, [1, 2]),                                              # one whole row, too short
+    ([0, 1], None, Daf(lol=[[10, 20, 30]], cols=['a', 'b', 'c'])),  # Daf with too few rows
+    ([0], [0], [1, 2]),                                             # a range of one cell
+]
 
 
-def test_setitem_block_from_smaller_daf_fills_top_left():
+@pytest.mark.parametrize('irows, icols, value', SIZE_MISMATCH_WRITES)
+def test_set_irows_icols_size_mismatch_raises_and_changes_nothing(irows, icols, value):
     daf = _daf3()
-    daf[0:2, 0:2] = Daf(lol=[[10]], cols=['x'])
-    assert daf.lol == [[10, 2, 3], [4, 5, 6], [7, 8, 9]]
+    with pytest.raises(ValueError):
+        daf.set_irows_icols(irows, icols, value)
+    assert daf.lol == [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+
+
+def test_setitem_block_from_daf_of_another_shape_raises():
+    daf = _daf3()
+    with pytest.raises(ValueError, match=r'shape \(3, 3\) for a range of shape \(2, 2\)'):
+        daf[0:2, 0:2] = Daf(lol=[[10, 20, 30], [40, 50, 60], [70, 80, 90]], cols=['x', 'y', 'z'])
+    with pytest.raises(ValueError):
+        daf[0:2, 0:2] = Daf(lol=[[10]], cols=['x'])
+    assert daf.lol == [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+
+
+def test_set_irows_icols_list_of_lists_fills_rows_and_columns():
+    daf = _daf3()
+    daf[0:2, 1:3] = [[20, 30], [50, 60]]
+    assert daf.lol == [[1, 20, 30], [4, 50, 60], [7, 8, 9]]
+
+
+def test_set_irows_icols_list_of_lists_sets_whole_rows_each_a_copy():
+    daf = _daf3()
+    rows_lol = [[10, 20, 30], [40, 50, 60]]
+    daf[0:2] = rows_lol
+    assert daf.lol == [[10, 20, 30], [40, 50, 60], [7, 8, 9]]
+    assert daf.lol[0] is not rows_lol[0]
+
+
+def test_set_irows_icols_flat_list_as_long_as_a_row_goes_into_each_row():
+    daf = _daf3()
+    daf[0:2, 1:3] = [20, 30]
+    assert daf.lol == [[1, 20, 30], [4, 20, 30], [7, 8, 9]]
+
+
+def test_set_irows_icols_lists_along_one_column_are_cell_values():
+    daf = _daf3()
+    daf[:, 1] = [[1], [2], [3]]
+    assert daf.lol == [[1, [1], 3], [4, [2], 6], [7, [3], 9]]
+
+
+def test_set_irows_icols_lists_along_one_row_are_cell_values():
+    daf = _daf3()
+    daf[0, 1:3] = [[1, 2], [3]]
+    assert daf.lol[0] == [1, [1, 2], [3]]
+
+
+def test_set_irows_icols_tuple_sets_one_whole_row():
+    daf = _daf3()
+    daf[0] = (10, 20, 30)
+    assert daf.lol[0] == [10, 20, 30]
+
+
+def test_set_irows_icols_no_rows_takes_an_empty_list():
+    daf = _daf3()
+    daf.set_irows_icols([], 1, [])
+    daf.set_irows_icols([], [0, 1], [])
+    assert daf.lol == [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+
+
+def test_set_irows_icols_range_of_one_cell_takes_a_one_cell_daf():
+    daf = _daf3()
+    daf[0:1, 1] = Daf(lol=[[20]], cols=['x'])
+    assert daf.lol[0] == [1, 20, 3]
 
 
 # --- select_krows / select_kcols without keys

@@ -45,18 +45,27 @@ def _set_irows_icols(self: 'Daf',
     What is set depends on the value.
 
         a single value    fills every selected cell. A str or bytes is a single value.
-        a list            fills a selection in order. For several whole rows, each
-                          row becomes a copy of the list.
+        a list            fills a selection in order. Each item is the value of one cell.
+        a list of lists   fills several rows, one list for each row.
         a dict            sets a row. The cells of columns that the dict lacks become NULL.
-        a Daf             is copied as a block, from its top left corner.
+        a Daf             is copied as a block, and must have the shape of the selection.
+
+    A list or a Daf must have the size of the selection, as in numpy:
+
+    - Along one column, or along one row, a list has one item for each cell.
+    - A whole row takes a list with one item for each column.
+    - Several rows take a list of lists, with one list for each row, each with one item
+      for each cell of the row. They also take one flat list, as long as a row, which
+      each row gets.
+    - A list is a list of lists when every item is a list. Along one column or one row,
+      the items are always cell values, so a cell can hold a list.
+
+    Any other size raises ValueError, and nothing changes. A single value is not checked.
+    The check costs one comparison per write, and one per row for a list of lists.
 
     An int for both `irows` and `icols` picks one cell, which takes the value whole,
     a list, dict or Daf included. A list or range of one item is a range, so a list
     of one item spreads along it, and a dict sets the row.
-
-    Nothing is checked, and no error is raised for a size mismatch. A smaller source
-    fills the top left of the selection and leaves the rest. A larger one fills the
-    selection and the extra values are ignored. Check the sizes first if it matters.
 
     Args:
         irows: The row positions.
@@ -65,6 +74,9 @@ def _set_irows_icols(self: 'Daf',
 
     Returns:
         This Daf, which has been changed.
+
+    Raises:
+        ValueError: A list or a Daf does not have the size of the selection. Nothing changes.
 
     Examples:
         Create a small Daf of people, keyed by an int id:
@@ -106,6 +118,25 @@ def _set_irows_icols(self: 'Daf',
         <BLANKLINE>
         %% daf rows=3; cols=3; keyfield=''; name=''
         <BLANKLINE>
+
+        Set the city and age of the first two rows from a list of lists, one for each row:
+
+        >>> daf.set_irows_icols([0, 1], [1, 2], [['Denver', 34], ['Austin', 52]])
+        <BLANKLINE>
+        | id |  city  | age |
+        | -: | -----: | --: |
+        |  1 | Denver |  34 |
+        |  2 | Austin |  52 |
+        |  4 |  Miami |  60 |
+        <BLANKLINE>
+        %% daf rows=3; cols=3; keyfield=''; name=''
+        <BLANKLINE>
+
+        A list that does not fit the selection raises, and nothing changes:
+
+        >>> daf.set_irows_icols([0, 1, 2], 2, [41, 45])
+        Traceback (most recent call last):
+        ValueError: daf[rows, cols] = value: a list of 2 values for 3 rows of one column.
     """
     """ set rows and cols in given daf.
 
@@ -148,7 +179,17 @@ def _set_irows_icols(self: 'Daf',
     irows = cast('range | T_li', irows)
     icols = cast('range | T_li', icols)
 
-    # special case when cols not specified.
+    # ---- sizes
+    # A list or Daf must have the size of the range. See the docstring.
+    row_len: int = len(self.hd) if self.hd else tot_num_cols
+    width: int = num_icols or row_len
+    is_listlike: bool = isinstance(value, Sequence) and not isinstance(value, (str, bytes))
+    is_lol: bool = (is_listlike and num_irows != 1 and num_icols != 1
+                    and len(value) > 0 and all(isinstance(row_la, list) for row_la in value))
+    if not is_one_cell and not isinstance(value, dict):
+        _check_range_size(self, num_irows, num_icols, width, value, is_listlike, is_lol)
+
+    # ---- one whole row
     if num_irows == 1 and num_icols == 0:
 
         irow = irows[0]
@@ -157,12 +198,15 @@ def _set_irows_icols(self: 'Daf',
             self.lol[irow] = value
         elif isinstance(value, dict):
             self.assign_record_irow(irow, record=value)
+        elif is_listlike:
+            self.lol[irow] = list(value)
         elif isinstance(value, type(self)):
             self.lol[irow] = list(value.lol[0])
         else:
             # set the same value in the row for all columns.
             self.lol[irow] = [value] * len(self.lol[irow])
 
+    # ---- one cell, or a range of one cell
     elif num_irows == 1 and num_icols == 1:
 
         irow = irows[0]
@@ -172,18 +216,24 @@ def _set_irows_icols(self: 'Daf',
             self.lol[irow][icol] = value
         elif isinstance(value, dict):
             self.assign_record_irow(irow, record=value)
-        elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)) and len(value) == 1:
-            # A range of one cell, as [0] or 0:1, spreads a list of one item along it.
+        elif is_listlike:
             self.lol[irow][icol] = value[0]
+        elif isinstance(value, type(self)):
+            self.lol[irow][icol] = value.lol[0][0]
         else:
             self.lol[irow][icol] = value
 
-    elif num_irows > 1 and num_icols == 0:
+    # ---- several whole rows
+    elif num_icols == 0:
 
         if isinstance(value, dict):
             for irow in irows:
                 self.assign_record_irow(irow, record=value)
-        elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        elif is_lol:
+            # each row gets its own copy, so the table does not share the given lists.
+            for irow, row_la in zip(irows, value):
+                self.lol[irow] = list(row_la)
+        elif is_listlike:
             # a str or bytes is a single value, not a sequence of values.
             # each row gets its own copy, so the rows do not share one list.
             for irow in irows:
@@ -196,19 +246,17 @@ def _set_irows_icols(self: 'Daf',
             for irow in irows:
                 self.lol[irow] = [value] * len(self.lol[irow])
 
-    elif num_irows > 0 and num_icols == 1:
+    # ---- one column
+    elif num_icols == 1 and num_irows != 0:
 
         icol = icols[0]
-
-        if irows is None:
-            irows = range(len(self.lol))
 
         if isinstance(value, dict):
             # this is the same as cols=0 bc dict updates the corresponding cols.
             for irow in irows:
                 self.assign_record_irow(irow, record=value)
 
-        elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        elif is_listlike:
             for source_val, irow in zip(value, irows):
                 self.lol[irow][icol] = source_val
 
@@ -220,16 +268,21 @@ def _set_irows_icols(self: 'Daf',
             # set the same value in the row for all selected columns.
             for irow in irows:
                 self.lol[irow][icol] = value
+
+    # ---- several columns, of one row or several
     else:
-        if irows is None:
-            irows = range(len(self.lol))
 
         if isinstance(value, dict):
             # this is the same as cols=0 bc dict updates the corresponding cols.
             for irow in irows:
                 self.assign_record_irow(irow, record=value)
 
-        elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        elif is_lol:
+            for irow, row_la in zip(irows, value):
+                for source_val, icol in zip(row_la, icols):
+                    self.lol[irow][icol] = source_val
+
+        elif is_listlike:
             # the same list of values is applied to each selected row.
             for irow in irows:
                 for source_val, icol in zip(value, icols):
@@ -246,6 +299,39 @@ def _set_irows_icols(self: 'Daf',
                 for icol in icols:
                     self.lol[irow][icol] = value
     return self
+
+
+def _check_range_size(self: 'Daf', num_irows: int, num_icols: int, width: int, value: Any, is_listlike: bool, is_lol: bool) -> None:
+    """
+    Raise ValueError when a list or Daf does not have the size of the range it is written to. Internal use.
+
+    A single value, a dict and one cell are not checked. `width` is the number of columns
+    of the range, or of a whole row when no columns are given.
+    """
+    shape_t: Tuple[int, int] = (num_irows, width)
+    if isinstance(value, type(self)):
+        if value.shape() != shape_t:
+            raise ValueError(f"daf[rows, cols] = value: a Daf of shape {value.shape()} for a range of shape {shape_t}.")
+        return
+    if not is_listlike:
+        return
+    num_vals: int = len(value)
+    if is_lol:
+        if num_vals != num_irows or any(len(row_la) != width for row_la in value):
+            raise ValueError(f"daf[rows, cols] = value: a list of {num_vals} lists for a range of shape {shape_t}. "
+                             f"It needs {num_irows} lists of {width} values.")
+        return
+    if num_icols == 1 and num_irows != 1:
+        if num_vals != num_irows:
+            raise ValueError(f"daf[rows, cols] = value: a list of {num_vals} values for {num_irows} rows of one column.")
+        return
+    if num_vals == width or (num_irows == 0 and num_vals == 0):
+        return
+    cells_s: str = '1 cell' if width == 1 else f'{width} cells'
+    if num_irows == 1:
+        raise ValueError(f"daf[rows, cols] = value: a list of {num_vals} values for {cells_s} of one row.")
+    raise ValueError(f"daf[rows, cols] = value: a list of {num_vals} values for rows of {cells_s}. "
+                     "A flat list is the same for each row of the range.")
 
 
 def _krows_to_irows(self: 'Daf',

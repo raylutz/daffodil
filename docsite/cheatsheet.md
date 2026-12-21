@@ -127,16 +127,19 @@ daf[:, cols]        columns, all rows
 
 ## Set values
 
-|                    Code                    |                       What it does                        |
-| :----------------------------------------- | :-------------------------------------------------------- |
-| `daf[2, 'qty'] = 0`                        | one cell                                                  |
-| `daf['b2', 'qty'] = 0`                     | one cell, by key                                          |
-| `daf[:, 'qty'] = [1, 2, 3, 4]`             | a column, from a list                                     |
-| `daf[:, 'qty'] = 0`                        | a column, one value                                       |
-| `daf[0] = ['a1', 'pen', 'x', 5]`           | a row, from a list                                        |
-| `daf[0] = {'id': 'a1', 'qty': 5}`          | a row, by name; the columns it lacks become NULL          |
-| `daf.update_record_krow('b2', {'qty': 4})` | some cells of the row with this key. An int is a key here |
-| `daf.update_record_irow(1, {'qty': 4})`    | some cells of the row at this position                    |
+|                      Code                       |                       What it does                        |
+| :---------------------------------------------- | :-------------------------------------------------------- |
+| `daf[2, 'qty'] = 0`                             | one cell                                                  |
+| `daf['b2', 'qty'] = 0`                          | one cell, by key                                          |
+| `daf[:, 'qty'] = [1, 2, 3, 4]`                  | a column, from a list                                     |
+| `daf[:, 'qty'] = 0`                             | a column, one value                                       |
+| `daf[0] = ['a1', 'pen', 'x', 5]`                | a row, from a list                                        |
+| `daf[0] = {'id': 'a1', 'qty': 5}`               | a row, by name; the columns it lacks become NULL          |
+| `daf[0:2, ['g', 'qty']] = [['y', 4], ['x', 9]]` | a block, one list for each row                            |
+| `daf.update_record_krow('b2', {'qty': 4})`      | some cells of the row with this key. An int is a key here |
+| `daf.update_record_irow(1, {'qty': 4})`         | some cells of the row at this position                    |
+
+A list or a Daf must have the size of what it sets, or it raises ValueError and changes nothing. One cell takes a list whole.
 
 ## Build in a loop
 

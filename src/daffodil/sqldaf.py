@@ -2911,11 +2911,11 @@ class SqlDaf(Daf):
         These forms are supported:
 
         - `sdaf[key, col] = value` sets one cell. A list or dict is stored in it whole, as in a Daf.
-        - `sdaf[key] = row` sets the whole row with that key, from a dict or a list. Columns the
-          row lacks become Python NULL, so a dict without the keyfield empties the key, which
-          raises ValueError.
-        - `sdaf[:, col] = values` sets a column. A list goes in row order. A short list leaves the
-          rows past its end as they were, and a long one is cut. A single value sets every row.
+        - `sdaf[key] = row` sets the whole row with that key, from a dict or a list. A list has one
+          value for each column. Columns a dict lacks become Python NULL, so a dict without the
+          keyfield empties the key, which raises ValueError.
+        - `sdaf[:, col] = values` sets a column. A list goes in row order, with one value for each
+          row. A single value sets every row.
 
         A row is found by its key, never by its position, so these work after a delete.
         The key must be a str. An int in brackets is a position in a Daf, so an int row raises
@@ -2930,7 +2930,8 @@ class SqlDaf(Daf):
         Raises:
             KeyError: The key or the column is not found.
             NotImplementedError: Any other form, such as an int row or several columns.
-            ValueError: The change gives a Python NULL key. Nothing changes.
+            ValueError: The change gives a Python NULL key, or a list does not have one value
+                for each row or column. Nothing changes.
             sqlite3.IntegrityError: The change gives a repeated key. Nothing changes.
 
         Examples:
@@ -2993,19 +2994,25 @@ class SqlDaf(Daf):
             %% sdaf rows=3; cols=3; keyfield='id'; name='people'
             <BLANKLINE>
 
-            Set a column from a list. A short list leaves the rows past its end as they were:
+            Set a column from a list, one value for each row:
 
-            >>> people_sdaf[:, 'age'] = [35, 54]
+            >>> people_sdaf[:, 'age'] = [35, 54, 28]
             >>> people_sdaf
             <BLANKLINE>
             | id |    name    | age |
             | -: | ---------: | --: |
             | p1 |  Ana Lopez |  35 |
             | p2 | Ben Okafor |  54 |
-            | p3 |    Chen Wu |  40 |
+            | p3 |    Chen Wu |  28 |
             <BLANKLINE>
             %% sdaf rows=3; cols=3; keyfield='id'; name='people'
             <BLANKLINE>
+
+            A list of another length raises, and nothing changes:
+
+            >>> people_sdaf[:, 'age'] = [36, 55]
+            Traceback (most recent call last):
+            ValueError: sdaf[:, 'age'] = value: a list of 2 values for 3 rows.
 
             An int row is a position in a Daf, so it raises here:
 
@@ -3023,6 +3030,9 @@ class SqlDaf(Daf):
             if cols_sel not in self.hd:
                 raise KeyError(cols_sel)
             if isinstance(value, (list, tuple)):
+                num_rows: int = len(self)
+                if len(value) != num_rows:
+                    raise ValueError(f"sdaf[:, {cols_sel!r}] = value: a list of {len(value)} values for {num_rows} rows.")
                 self._assign_col_values(cols_sel, list(value), keep_rest=True)
             else:
                 self._assign_col_values(cols_sel, None, keep_rest=False, default=value)
@@ -3039,6 +3049,8 @@ class SqlDaf(Daf):
         # One cell, or one whole row, by key.
         key_col: str = self._need_keyfield('__setitem__')
         if whole_cols:
+            if isinstance(value, list) and len(value) != len(self.hd):
+                raise ValueError(f"sdaf[{rows_sel!r}] = value: a list of {len(value)} values for a row of {len(self.hd)} columns.")
             row_la: T_la = self._row_from_item(dict(value) if isinstance(value, KeyedList) else value, '__setitem__')
             values_da: T_da = dict(zip(self.hd, row_la))
         else:

@@ -2834,9 +2834,9 @@ class Daf:
         The selector is the same as for `[]`. The Daf is changed in place.
 
         A single value fills every cell of the selection. A list fills the selection
-        in order. A dict given for a row sets that row from the dict. The cells whose
-        columns are not in the dict become NULL. See `set_irows_icols()` for what
-        happens when the source and the selection differ in size.
+        in order, and must have its size. A dict given for a row sets that row from the
+        dict. The cells whose columns are not in the dict become NULL. See
+        `set_irows_icols()` for the sizes a list or a Daf must have.
 
         One cell, picked by an int or a key for the row and an int or a name for the
         column, takes the value whole. A list, a dict or a Daf is stored in the cell as it
@@ -2869,6 +2869,7 @@ class Daf:
         Raises:
             KeyError: A row key or a column name is not found.
             KeysDisabledError: A row is selected by key, and the Daf has no keyfield.
+            ValueError: A list or a Daf does not have the size of the selection. Nothing changes.
 
         Examples:
             The table used in the examples, with text keys in `id`:
