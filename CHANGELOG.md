@@ -9,6 +9,15 @@ all prior releases. Plans for future moved to ROADMAP.md.
 
 ## [Unreleased]
 
+## [0.12.0] - (2026-12-24)
+
+This release adds chunked CSV files for work split into tasks. `ChunkedDaf` keeps a CSV with a manifest of its
+chunks, and reads one chunk at a time. It adds gzip CSV, `joint_apply()` to combine tables by key, `cur_dtypes`
+and `check_schema(cols_only=True)`.
+
+It has four breaking changes. daffodil needs Python 3.11 or later. One cell takes a list or dict whole. A list
+or Daf written to a range must have its size. `apply_dtypes()` converts by a clearer rule.
+
 ### Added
 - `cur_dtypes`, on a Daf and a SqlDaf: the last known conversion state of each column. Readers of text set each column to str, and `apply_dtypes()` records each column it converts and skips one already converted to the type wanted. So a cached table, as full_bif, can be converted a few columns at a time by each reader, and a column one reader converted costs the next nothing. A SqlDaf keeps it with its table's metadata, in a new column of daf_tables, and `to_daf()` passes it on. Adding rows or writing cells does not change it. `apply_dtypes(reconvert=True)` converts again. Converting a column again cost about three quarters of the first time. Ray chose it on 2026-12-14, Q361.
 - `check_schema(cols_only=True)`, on a Daf and a SqlDaf, checks only that a table's columns are those of its schema: every column the schema names, and no other. It reads no cell. Writers comply with the schema, and readers allow differences, so a writer calls it before saving, while a reader converts with the lenient `apply_dtypes()`. The docs of `apply_dtypes()` point to it. Ray chose it on 2026-12-14, Q360.
