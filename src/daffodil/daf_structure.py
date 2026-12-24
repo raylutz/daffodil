@@ -219,11 +219,19 @@ def _rename_cols(self: 'Daf', from_to_dict: T_ds) -> 'Daf':
     The keyfield follows the rename. If its column is renamed, the keyfield has the
     new name, and key lookups keep working.
 
+    Names may be swapped, as in `{'a': 'b', 'b': 'a'}`.
+    A rename that would give two columns one name raises ValueError, and nothing changes.
+    That happens when a new name is a column that is not renamed away,
+    or when two columns get the same new name.
+
     Args:
         from_to_dict: Maps old names to new names.
 
     Returns:
         This Daf, which has been changed.
+
+    Raises:
+        ValueError: Two columns would share one name.
 
     Examples:
         Create a small Daf of a person:
@@ -262,11 +270,18 @@ def _rename_cols(self: 'Daf', from_to_dict: T_ds) -> 'Daf':
         <BLANKLINE>
         >>> k_daf.rename_cols({'id': 'person_id'}).keyfield
         'person_id'
+
+        Swap two names:
+
+        >>> daf.rename_cols({'name': 'age', 'age': 'name'}).columns()
+        ['age', 'name']
     """
 
     # unit tests exist
 
     old_to_new      = {col: from_to_dict.get(col, col) for col in self.hd}
+    if len(set(old_to_new.values())) < len(old_to_new):
+        raise ValueError(f"rename_cols(): {from_to_dict!r} gives two columns one name, among {list(self.hd)}.")
     self.hd         = {new_col: idx for idx, new_col in enumerate(old_to_new.values())}
     if self.dtypes:
         self.dtypes = {from_to_dict.get(col, col):typ for col, typ in self.dtypes.items()}

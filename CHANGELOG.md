@@ -9,6 +9,9 @@ all prior releases. Plans for future moved to ROADMAP.md.
 
 ## [Unreleased]
 
+### Changed
+- `rename_cols()` on a Daf raises ValueError when two columns would share one name, and changes nothing. That happens when a new name is a column not renamed away, or when two columns get one new name. Before, the header lost a name and pointed at the wrong cells, with no error. A SqlDaf already refused it, through SQLite. A scan of AuditEngine's 7 calls found none that collides. Ray chose it on 2026-12-24, Q344.
+
 ## [0.12.0] - (2026-12-24)
 
 This release adds chunked CSV files for work split into tasks. `ChunkedDaf` keeps a CSV with a manifest of its

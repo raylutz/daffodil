@@ -5140,11 +5140,28 @@ if __name__ == '__main__':
     unittest.main()
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: daf_structure.py _rename_cols, about line 270, renames onto a name in use, "
-                                        "so two columns share one name and the header no longer matches the rows")
 def test_rename_cols_onto_a_name_in_use_raises_and_changes_nothing():
     """ A new name that another column keeps would make two columns share one name, so it raises. """
     daf = Daf(cols=['id', 'file_paths', 'file_path'], lol=[['p1', 'a.png', 'b.png']])
     with pytest.raises(ValueError):
         daf.rename_cols({'file_paths': 'file_path'})
     assert daf.hd == {'id': 0, 'file_paths': 1, 'file_path': 2}
+
+
+def test_rename_cols_two_columns_to_one_new_name_raises_and_changes_nothing():
+    """ Two columns given the same new name would share it, so it raises. """
+    daf = Daf(cols=['id', 'city', 'town'], lol=[['p1', 'Reno', 'Elko']], keyfield='id')
+    with pytest.raises(ValueError):
+        daf.rename_cols({'city': 'place', 'town': 'place'})
+    assert daf.hd == {'id': 0, 'city': 1, 'town': 2}
+
+
+def test_rename_cols_swap_and_onto_a_name_renamed_away():
+    """ A new name may be one that is renamed away in the same call. """
+    daf = Daf(cols=['id', 'old', 'new'], lol=[['p1', 34, 52]])
+    daf.rename_cols({'new': 'newer', 'old': 'new'})
+    assert daf.hd == {'id': 0, 'new': 1, 'newer': 2}
+    assert daf[0, 'new'].to_value() == 34
+    daf.rename_cols({'id': 'new', 'new': 'id'})
+    assert daf.columns() == ['new', 'id', 'newer']
+    assert daf[0, 'id'].to_value() == 34

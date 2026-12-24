@@ -1523,7 +1523,8 @@ def _rename_cols(self: 'SqlDaf', from_to_dict: T_ds) -> 'SqlDaf':
     The keyfield follows the rename, as in a Daf.
     Its index is made again under the new name, the next time a key is used.
 
-    A Daf lets two columns get the same name. A SqlDaf raises then, and nothing changes.
+    A rename that gives two columns one name raises, and nothing changes.
+    A Daf raises ValueError there, and a SqlDaf raises sqlite3.OperationalError.
     A selection has its parent's columns, so a rename on one raises NotImplementedError.
     A selection made before the rename still names the old columns.
     Reading it then raises sqlite3.OperationalError, so make it again.
