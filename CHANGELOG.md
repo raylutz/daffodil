@@ -14,6 +14,8 @@ all prior releases. Plans for future moved to ROADMAP.md.
 
 ## [0.12.0] - (2026-12-24)
 
+Released on 2026-12-24 at 18:08 UTC, from 4c16a5f. Ray approved the PyPI step himself.
+
 This release adds chunked CSV files for work split into tasks. `ChunkedDaf` keeps a CSV with a manifest of its
 chunks, and reads one chunk at a time. It adds gzip CSV, `joint_apply()` to combine tables by key, `cur_dtypes`
 and `check_schema(cols_only=True)`.
