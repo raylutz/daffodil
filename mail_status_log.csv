@@ -61,5 +61,5 @@ name,status,updated_utc,info
 2026-12-14_174313__ae4_GA__daffodil__dtypes-for-partly-used-tables.md,done,2026-12-14T17:47:31Z,documented in a1ea90c; Q357 with Ray
 2026-12-15_154229__marketing__daffodil__duty-lists-and-decision-rules.md,accepted,2026-12-15T15:43:33Z,report and questions review done; duty list waits for Ray
 2026-12-15_155835__ae4_GA__daffodil__indexed-csv-chunks-by-sidecar.md,done,2026-12-24T18:09:45Z,"ChunkedDaf and chunked CSV released in daffodil 0.12.0, 4c16a5f"
-2026-12-15_161612__ae4_GA__daffodil__csv-sidecar-handover.md,accepted,2026-12-15T16:16:36Z,waits for Ray's answer to Q363
+2026-12-15_161612__ae4_GA__daffodil__csv-sidecar-handover.md,done,2026-12-24T18:09:47Z,"ChunkedDaf and chunked CSV released in daffodil 0.12.0, 4c16a5f"
 2026-12-17_171017__auditengine__daffodil__work-folder-survives-reboot.md,done,2026-12-17T17:11:25Z,Made /home/ubuntu/thread_work/daffodil; scratch was empty after the reboot; questions file fetched there
