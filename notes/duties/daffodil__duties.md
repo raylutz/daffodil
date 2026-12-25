@@ -37,4 +37,5 @@ community of users forms. It covers the issues and pull requests of raylutz/daff
 
 - Run notes/scripts/check_before_push.sh, and commit only if it succeeds.
 - Fast-forward claude_dev in /home/daffodil from sql_backing, and push it.
+- A hold on claude_dev blocks the next release until it is lifted. See Releasing in CLAUDE.md.
 - Tell AuditEngine of a change it may depend on, and add it to notes/next_release_mail.md.

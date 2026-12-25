@@ -143,6 +143,10 @@ Source code is in src/daffodil and tests are in tests.
 ## Releasing
 
 - The PyPI classifier stays `Development Status :: 3 - Alpha` until the SqlDaf interface is settled. Then consider `4 - Beta`.
+- AuditEngine's editable install, claude_dev in /home/daffodil, must carry everything a release holds before
+  the release proceeds. Any issue it raises in AuditEngine is settled first, with AuditEngine's patch committed.
+  claude_dev may hold commits made after the release, but it never falls behind one. Ray, 2026-12-25.
+  0.12.0 broke this: claude_dev was held before a range-size change that AuditEngine had not yet patched.
 - To have AuditEngine test a release candidate, as Ray may ask before approving PyPI, ask it to test on its
   `-e ../daffodil` install. Do not ask it to run `uv sync`: its uv.lock is a stub, so a sync uninstalls
   most of its venv. The editable install sees a new commit with no sync.
