@@ -1,6 +1,6 @@
 # Old column names: reading old tables under new names
 
-Started 2026-11-18. On hold, Ray, 2026-11-18. Nothing is built.
+Started 2026-11-18. Closed 2026-12-25, not built: no real case needs it. See the end.
 
 ## The need
 
@@ -41,3 +41,12 @@ The fix waits for Ray, with the rest.
 
 AuditEngine renames `file_paths` to `file_path` by hand, at models/job_db.py:281 and utilities/utils.py:2748.
 That case also splits the data, so it is more than a rename.
+
+## Closed, 2026-12-25
+
+Ray closed Q347 and the old column names work: daffodil does not need to solve every possible migration problem.
+No real case needs it. AuditEngine's SQLite files are local caches that models/job_db.py builds anew from CSV
+chunks. The one old name, file_paths, is converted during that build by convert_file_paths_col_sdaf(), which also
+splits each value into two columns. So no SqlDaf opens a stored table under old names. If one ever must,
+`sdaf.copy().rename_cols({...})` reads it under new names, with the keyfield, key lookups and groupby() working.
+Q344, found on the way, was built in dd6c553. Q345 and Q346 stay recorded, with nothing built.
