@@ -147,6 +147,10 @@ Source code is in src/daffodil and tests are in tests.
   the release proceeds. Any issue it raises in AuditEngine is settled first, with AuditEngine's patch committed.
   claude_dev may hold commits made after the release, but it never falls behind one. Ray, 2026-12-25.
   0.12.0 broke this: claude_dev was held before a range-size change that AuditEngine had not yet patched.
+- AuditEngine's Lambdas run the same daffodil as claude_dev. Either the release is kept up to date with
+  claude_dev, or the Lambda container pins daffodil by commit hash, as
+  `daffodil @ git+https://github.com/raylutz/daffodil@<sha>`. Ray, 2026-12-25. Before 0.12.0 the Lambdas
+  ran 0.8.0 while claude_dev was at 0.11 and beyond.
 - To have AuditEngine test a release candidate, as Ray may ask before approving PyPI, ask it to test on its
   `-e ../daffodil` install. Do not ask it to run `uv sync`: its uv.lock is a stub, so a sync uninstalls
   most of its venv. The editable install sees a new commit with no sync.
